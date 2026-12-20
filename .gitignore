@@ -5,6 +5,10 @@ scripts/__pycache__/
 *.pyc
 *.pyo
 
+# Google Apps Script clasp local project binding (NEVER commit private scriptId)
+.clasp.json
+**/.clasp.json
+
 # Environment & local overrides
 .env
 .env.*
