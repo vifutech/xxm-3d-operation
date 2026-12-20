@@ -167,7 +167,7 @@ vicem-3d-operational-hub/
 
 ## 6. Bảo trì kho tri thức `knowledge-rag/` tiết kiệm token
 
-- **Tầng 1 (`knowledge-rag/tier1-snapshot/mill_snapshot.md`)**: giữ dưới ~350 từ, chỉ lưu thông số tham chiếu LM35.3 & 53.3 (PC40 / PCB40).
+- **Tầng 1 (`knowledge-rag/tier1-snapshot/mill_snapshot.md`)**: giữ dưới ~350 từ, chỉ lưu thông số tham chiếu Loesche LM53.3 (PC40 / PCB40).
 - **Tầng 2 (`knowledge-rag/tier2-incidents/incidents_compact.jsonl`)**: mỗi sự cố là 1 dòng JSON ngắn; chế độ **Gọn** chỉ nạp 3–5 dòng cuối.
 - **Tầng 3 (`knowledge-rag/tier3-deep-archive/`)**: khai báo các biên bản sâu hoặc mô tả ảnh trend trong `manifest.json`; chế độ **Sâu** giới hạn tối đa **2 mục** được tick chọn mỗi lần hỏi.
 

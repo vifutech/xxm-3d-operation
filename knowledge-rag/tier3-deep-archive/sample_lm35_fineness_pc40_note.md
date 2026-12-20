@@ -1,4 +1,4 @@
-# Ghi chú hiệu chỉnh độ mịn PC40 trên Loesche LM35.3 (Mẫu tham chiếu)
+# Ghi chú hiệu chỉnh độ mịn PC40 trên Loesche LM53.3 (Mẫu tham chiếu)
 
 - **Ngày ghi nhận**: 17/12/2026 — Ca 1
 - **Sản phẩm**: PC40

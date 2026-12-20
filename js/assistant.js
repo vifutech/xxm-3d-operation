@@ -147,7 +147,7 @@ function renderChatLog() {
     logEl.innerHTML = `
       <div class="chat-msg is-ai">
         <div class="chat-msg-meta">Elon Musk • Trợ lý ảo công nghệ số</div>
-        Xin chào anh. Mặc định em chỉ nạp <strong>mill_snapshot.md</strong> + 3–5 sự cố gần nhất. Anh có thể hỏi nhanh về Loesche LM35.3, dự thảo báo cáo ca, hoặc bấm <strong>Nháp mail chốt Ca 3</strong>.
+        Xin chào anh. Mặc định em chỉ nạp <strong>mill_snapshot.md</strong> + 3–5 sự cố gần nhất. Anh có thể hỏi nhanh về Loesche LM53.3, dự thảo báo cáo ca, hoặc bấm <strong>Nháp mail chốt Ca 3</strong>.
       </div>
     `;
     return;
@@ -257,7 +257,7 @@ export async function runAiTaskWorkflow(task, { notify, openAssistant, openShift
     prompt = `Tác vụ tự động từ Kanban "${task.title}": Hãy dự thảo báo cáo ${shift.name} (${shift.range}) ngày ${dateVn}. Ghi chú: ${task.description || 'Không có'}.`;
   } else if (action === 'mill_analysis') {
     taskType = 'qa';
-    prompt = `Tác vụ tự động từ Kanban "${task.title}": Phân tích kỹ thuật máy nghiền Loesche LM35.3 và đề xuất checklist hành động. Mô tả: ${task.description || ''}`;
+    prompt = `Tác vụ tự động từ Kanban "${task.title}": Phân tích kỹ thuật máy nghiền Loesche LM53.3 và đề xuất checklist hành động. Mô tả: ${task.description || ''}`;
   } else {
     taskType = 'qa';
     prompt = `Tác vụ tự động từ Kanban "${task.title}": Thực hiện yêu cầu sau và trả về các bước/kết quả rõ ràng: ${task.description || task.title}`;
@@ -426,7 +426,7 @@ export function openShift3ConfirmModal(openBackdrop) {
     `Kính gửi Ban Quản đốc,`,
     ``,
     `Báo cáo chốt ${shift.name} (${shift.range}) ngày ${dateVn}:`,
-    `1. Khu Nghiền (Loesche LM35.3 & 53.3 — PC40 / PCB40): [CẦN BỔ SUNG]`,
+    `1. Khu Nghiền (Loesche LM53.3 — PC40 / PCB40): [CẦN BỔ SUNG]`,
     `2. 4 file Excel ổ Z:: đã đối chiếu trạng thái trên hệ thống.`,
     `3. Tồn đọng bàn giao ca sáng: ${state.tasks.filter((t) => t.status !== 'done').length} mục đang mở trên Kanban.`,
     ``,
@@ -476,7 +476,7 @@ export function initAssistantBindings({ notify, openBackdrop, closeModal }) {
       const shift = getCurrentShiftInfo(new Date(), state.shifts);
       const openTasks = state.tasks.filter((t) => t.status !== 'done').length;
       if (kind === 'qa') {
-        document.getElementById('chat-input').value = 'Cho tôi checklist kiểm tra nhanh khi Loesche LM35.3 tăng độ rung và dao động DP.';
+        document.getElementById('chat-input').value = 'Cho tôi checklist kiểm tra nhanh khi Loesche LM53.3 tăng độ rung và dao động DP.';
         document.getElementById('chat-input').focus();
       } else if (kind === 'shift_report') {
         await sendPrompt(
@@ -486,7 +486,7 @@ export function initAssistantBindings({ notify, openBackdrop, closeModal }) {
         );
       } else if (kind === 'shift3_mail') {
         await sendPrompt(
-          `Soạn bản nháp email chốt Ca 3 ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM35.3 — PC40/PCB40), trạng thái đối chiếu 4 file Excel ổ Z:, và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
+          `Soạn bản nháp email chốt Ca 3 ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM53.3 — PC40/PCB40), trạng thái đối chiếu 4 file Excel ổ Z:, và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
           'shift3_mail',
           notify
         );

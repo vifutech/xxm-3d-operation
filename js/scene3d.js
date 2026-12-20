@@ -429,7 +429,7 @@ function createScadaScreenTexture(variant = 0) {
   ctx.fillRect(8, 8, w - 16, 18);
   ctx.fillStyle = '#fef08a';
   ctx.font = 'bold 11px sans-serif';
-  ctx.fillText(variant === 0 ? 'LM 35.3 TREND' : (variant === 1 ? 'CCR OVERVIEW' : 'LM 35.3 DATA'), 14, 21);
+  ctx.fillText(variant === 0 ? 'LM 53.3 TREND' : (variant === 1 ? 'CCR OVERVIEW' : 'LM 53.3 DATA'), 14, 21);
 
   if (variant === 1) {
     for (let i = 0; i < 6; i++) {
@@ -1182,7 +1182,7 @@ export class VicemScene3D {
 
   /**
    * 4 khối 3D trụ cột thiết kế mới:
-   * - mill-twin (GREEN): Máy nghiền đứng Loesche 3 con lăn tay đòn thủy lực + máy phụ LM35.3
+   * - mill-twin (GREEN): Máy nghiền đứng Loesche LM53.3 (3 con lăn tay đòn thủy lực + bộ phân ly)
    * - office-hq (RED): Nhân vật mặc vest thắt caravat đỏ giống thật hơn + bàn lãnh đạo
    * - ccr-console (YELLOW): 3 màn hình SCADA vàng + bàn U + ghế xoay
    * - silo-pack (ORANGE): Silo + cổng đóng bao + băng tải bao xi măng
@@ -1287,7 +1287,7 @@ export class VicemScene3D {
 
       // Máy nghiền đứng chính (53.3) ở trung tâm lệch trái
       buildLoescheVRM(-0.34, 0.06, 0.98);
-      // Máy nghiền đứng phụ (LM35.3) nhỏ hơn bên phải
+      // Máy nghiền đứng phụ hỗ trợ bên phải
       buildLoescheVRM(0.64, -0.18, 0.68);
 
       // Ống gió nóng cấp đáy & ống xả nối cyclone phía sau

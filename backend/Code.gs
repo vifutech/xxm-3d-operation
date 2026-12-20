@@ -198,10 +198,10 @@ function initDatabaseSheets() {
       ],
       [
         'khu-nghien', 'Khu Nghiền', 'Khu Nghiền',
-        'Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40',
+        'Máy nghiền đứng Loesche LM53.3 — PC40 / PCB40',
         '#22c55e', 'cog', 'khu-nghien.glb', 'mill-twin', 2, true,
         JSON.stringify([
-          'Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)',
+          'Máy nghiền đứng Loesche LM53.3 (PC40 / PCB40)',
           'Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung',
           'Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly'
         ])
@@ -690,7 +690,7 @@ function handleGeminiAssist_(payload, user) {
   }
 
   const systemInstruction = [
-    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM35.3 — PC40 / PCB40).',
+    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM53.3 — PC40 / PCB40).',
     'Trả lời ngắn gọn, rõ ràng, thực dụng bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
     'Không bịa số liệu đo không có trong ngữ cảnh; nếu thiếu số liệu, đánh dấu [CẦN BỔ SUNG].',
     'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu (có đính kèm giới hạn)' : 'Gọn (tiết kiệm token)') + '.',

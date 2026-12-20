@@ -224,7 +224,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-03',
       nodeId: 'khu-nghien',
-      title: 'Theo dõi độ rung Loesche LM35.3 khi chạy PCB40',
+      title: 'Theo dõi độ rung Loesche LM53.3 khi chạy PCB40',
       description: 'Giữ rung ổn định <= 4.5 mm/s và ghi nhận khi đổi lô clinker.',
       status: 'in_progress',
       priority: 'high',
@@ -237,7 +237,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-04',
       nodeId: 'khu-nghien',
-      title: 'Đối chiếu độ mịn R0.09 mẫu PC40 máy LM35.3',
+      title: 'Đối chiếu độ mịn R0.09 mẫu PC40 máy LM53.3',
       description: 'Phối hợp PTN lấy mẫu mỗi 2 giờ và chỉnh phân ly nếu > 3.0%.',
       status: 'done',
       priority: 'medium',
@@ -267,7 +267,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-06',
       nodeId: 'van-hanh-ccr',
-      title: 'Kiểm tra lại thông số nhiệt độ đầu ra LM35.3',
+      title: 'Kiểm tra lại thông số nhiệt độ đầu ra LM53.3',
       description: 'Giữ dải 92–105 °C cho PCB40.',
       status: 'done',
       priority: 'medium',
@@ -401,7 +401,7 @@ function buildDemoAssistantReply(taskType, prompt, mode) {
       '',
       'Kính gửi Ban Quản đốc và các bộ phận liên quan,',
       'Xin gửi tóm tắt tình hình sản xuất Ca 3:',
-      '1. Khu Nghiền (Loesche LM35.3 — PC40 / PCB40):',
+      '1. Khu Nghiền (Loesche LM53.3 — PC40 / PCB40):',
       '   - Sản lượng & điện năng riêng: [CẦN BỔ SUNG]',
       '   - Độ mịn R0.09 / Blaine: [CẦN BỔ SUNG]',
       '   - Tình trạng rung động & DP: [CẦN BỔ SUNG]',
@@ -416,8 +416,8 @@ function buildDemoAssistantReply(taskType, prompt, mode) {
     return [
       `[DỰ THẢO BÁO CÁO CA — Chế độ ${modeLabel}]`,
       '• Ca trực: [CẦN BỔ SUNG]',
-      '• Máy nghiền LM35.3: ổn định / mác [PC40 hoặc PCB40] — sản lượng [CẦN BỔ SUNG]',
-      '• Độ mịn R0.09 & độ rung LM35.3: [CẦN BỔ SUNG]',
+      '• Máy nghiền LM53.3: ổn định / mác [PC40 hoặc PCB40] — sản lượng [CẦN BỔ SUNG]',
+      '• Độ mịn R0.09 & độ rung LM53.3: [CẦN BỔ SUNG]',
       '• Khu Vô Bao & giao hàng LCR: đối chiếu file Cửa rút silo xi măng và Báo cáo tình hình giao hàng xi măng LCR.',
       '• Tồn đọng cần theo dõi ca kế tiếp: rà soát các mục đang mở trên bảng Kanban.'
     ].join('\n');

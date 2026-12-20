@@ -38,7 +38,7 @@
       "id": "khu-nghien",
       "name": "Khu Nghiền",
       "shortName": "Khu Nghiền",
-      "subtitle": "Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40",
+      "subtitle": "Máy nghiền đứng Loesche LM53.3 — PC40 / PCB40",
       "color": "#22c55e",
       "icon": "cog",
       "modelFile": "khu-nghien.glb",
@@ -46,7 +46,7 @@
       "order": 2,
       "enabled": true,
       "highlights": [
-        "Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)",
+        "Máy nghiền đứng Loesche LM53.3 (PC40 / PCB40)",
         "Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung",
         "Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly"
       ]
