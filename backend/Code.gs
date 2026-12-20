@@ -1,0 +1,1046 @@
+/**
+ * ============================================================================
+ * VICEM 3D Operational Hub — Google Apps Script Backend (Code.gs)
+ * ============================================================================
+ * Kiến trúc tách biệt:
+ * - Frontend tĩnh chạy trên GitHub Pages (KHÔNG chứa secret/API key/URL thật).
+ * - Backend này quản lý xác thực (SHA-256 + salt trong Script Properties),
+ *   phiên đăng nhập tạm thời qua CacheService (TTL tối đa 21600 giây = 6 giờ),
+ *   đồng bộ 2 chiều với Google Sheets, proxy Gemini API và cầu nối local.
+ *
+ * LƯU Ý QUAN TRỌNG VỀ CÔNG THỨC GOOGLE SHEETS (LOCALE VIỆT NAM):
+ * - Mọi công thức Google Sheets được ghi bởi script này ĐỀU dùng dấu chấm phẩy `;`
+ *   để ngăn cách đối số (ví dụ: =COUNTIFS(CONG_VIEC!$B$2:$B; A2; CONG_VIEC!$E$2:$E; "done")).
+ * - Nếu bảng tính Google Sheets của anh đang đặt Locale "United States", hãy đổi sang
+ *   "Vietnam" (Tệp -> Cài đặt -> Ngôn ngữ & vùng -> Việt Nam) để công thức dấu `;` chạy đúng.
+ *
+ * LƯU Ý VỀ CORS / FETCH TỪ GITHUB PAGES:
+ * - Frontend gọi POST bằng `Content-Type: text/plain;charset=utf-8` (body JSON string)
+ *   kèm `redirect: 'follow'` để tránh preflight OPTIONS bị Google Apps Script chặn.
+ */
+
+const SESSION_TTL_SECONDS = 21600; // Giới hạn tối đa của CacheService.put() là 21600s (6 giờ)
+const SESSION_PREFIX = 'vicem_sess_';
+
+const SHEETS = {
+  NODES: 'CAU_HINH_KHU',
+  TASKS: 'CONG_VIEC',
+  ZFILES: 'TRANG_THAI_FILE_Z',
+  KPI: 'KPI_CUOI_THANG',
+  SHIFT3_MAIL: 'LICH_SU_MAIL_CA3',
+  SYNC_LOG: 'NHAT_KY_DONG_BO'
+};
+
+const VALID_STATUSES = ['todo', 'in_progress', 'done'];
+const VALID_PRIORITIES = ['low', 'medium', 'high'];
+
+/* ============================================================================
+ * 1. HTTP ENTRY POINTS (doGet / doPost)
+ * ============================================================================ */
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const action = String(params.action || 'ping').trim();
+
+    if (action === 'ping') {
+      return jsonResponse_({
+        ok: true,
+        service: 'XXM 3D OPERATION API',
+        version: '1.0.0',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'bootstrap') {
+      const session = requireSession_(params.token);
+      if (!session.ok) return jsonResponse_(session);
+      return jsonResponse_(handleBootstrap_(session.user));
+    }
+
+    return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không hợp lệ.' });
+  } catch (err) {
+    return jsonResponse_(errorResponse_(err));
+  }
+}
+
+function doPost(e) {
+  try {
+    const payload = parseRequestBody_(e);
+    const action = String(payload.action || '').trim();
+
+    if (action === 'ping') {
+      return jsonResponse_({
+        ok: true,
+        service: 'XXM 3D OPERATION API',
+        version: '1.0.0',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'login') {
+      return jsonResponse_(handleLogin_(payload));
+    }
+
+    if (action === 'logout') {
+      return jsonResponse_(handleLogout_(payload));
+    }
+
+    // Các endpoint dành riêng cho script cầu nối local (xác thực bằng BRIDGE_API_KEY_HASH)
+    if (action === 'bridge_sync_outlook') {
+      const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
+      if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
+      return jsonResponse_(handleBridgeSyncOutlook_(payload));
+    }
+
+    if (action === 'bridge_sync_zfiles') {
+      const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
+      if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
+      return jsonResponse_(handleBridgeSyncZFiles_(payload));
+    }
+
+    // Mọi endpoint đọc/ghi của người dùng đều bắt buộc token phiên hợp lệ
+    const session = requireSession_(payload.token);
+    if (!session.ok) return jsonResponse_(session);
+
+    switch (action) {
+      case 'bootstrap':
+        return jsonResponse_(handleBootstrap_(session.user));
+      case 'upsert_task':
+        return jsonResponse_(handleUpsertTask_(payload, session.user));
+      case 'move_task':
+        return jsonResponse_(handleMoveTask_(payload, session.user));
+      case 'delete_task':
+        return jsonResponse_(handleDeleteTask_(payload, session.user));
+      case 'update_kpi_item':
+        return jsonResponse_(handleUpdateKpiItem_(payload, session.user));
+      case 'gemini_assist':
+        return jsonResponse_(handleGeminiAssist_(payload, session.user));
+      case 'confirm_shift3_draft':
+        return jsonResponse_(handleConfirmShift3Draft_(payload, session.user));
+      default:
+        return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không được hỗ trợ.' });
+    }
+  } catch (err) {
+    return jsonResponse_(errorResponse_(err));
+  }
+}
+
+/* ============================================================================
+ * 2. HÀM KHỞI TẠO (CHẠY THỦ CÔNG 1 LẦN TRONG TRÌNH SOẠN THẢO APPS SCRIPT)
+ * ============================================================================ */
+
+/**
+ * Thiết lập thông tin đăng nhập ban đầu dạng hash SHA-256 trong Script Properties.
+ * KHÔNG lưu mật khẩu/PIN dạng rõ, KHÔNG log mật khẩu ra console.
+ *
+ * Ví dụ chạy từ trình soạn thảo Apps Script (sau khi chỉnh giá trị tạm rồi XÓA khỏi code):
+ *   setupInitialCredentials('doccong', 'MAT_KHAU_MANH_HOAC_PIN', 'KHOA_CAU_NOI_DAI_NGAU_NHIEN');
+ */
+function setupInitialCredentials(username, passwordOrPin, bridgeKey, displayName, role) {
+  const props = PropertiesService.getScriptProperties();
+  const cleanUser = String(username || '').trim().toLowerCase();
+  if (!cleanUser || !passwordOrPin || String(passwordOrPin).length < 4) {
+    throw new Error('Username không được rỗng và mật khẩu/PIN phải >= 4 ký tự.');
+  }
+
+  let salt = props.getProperty('AUTH_SALT');
+  if (!salt) {
+    salt = generateRandomToken_(24);
+    props.setProperty('AUTH_SALT', salt);
+  }
+
+  const usersJson = props.getProperty('AUTH_USERS_JSON');
+  const users = usersJson ? JSON.parse(usersJson) : {};
+  users[cleanUser] = {
+    hash: hashSecret_(salt, String(passwordOrPin)),
+    displayName: displayName || 'Đốc công ca',
+    role: role || 'foreman',
+    updatedAt: new Date().toISOString()
+  };
+
+  props.setProperty('AUTH_USERS_JSON', JSON.stringify(users));
+
+  if (bridgeKey && String(bridgeKey).length >= 16) {
+    props.setProperty('BRIDGE_API_KEY_HASH', hashSecret_(salt, String(bridgeKey)));
+  }
+
+  Logger.log('Đã lưu thông tin xác thực dạng hash SHA-256 cho user: ' + cleanUser);
+  Logger.log('Lưu ý: Xóa ngay mọi mật khẩu/bridgeKey tạm khỏi code nếu anh từng dán vào hàm gọi.');
+}
+
+/**
+ * Khởi tạo đầy đủ 6 sheet dữ liệu + công thức tổng hợp dùng dấu chấm phẩy `;`.
+ * Có thể chạy lại an toàn (không ghi đè dữ liệu đã có).
+ */
+function initDatabaseSheets() {
+  const ss = getSpreadsheet_();
+
+  // 1. Sheet CAU_HINH_KHU
+  const nodeSheet = getOrCreateSheet_(ss, SHEETS.NODES);
+  if (nodeSheet.getLastRow() === 0) {
+    nodeSheet.appendRow([
+      'id', 'name', 'short_name', 'subtitle', 'color', 'icon',
+      'model_file', 'fallback_shape', 'order', 'enabled', 'highlights_json',
+      'total_tasks', 'done_tasks', 'overdue_tasks'
+    ]);
+
+    const defaults = [
+      [
+        'ban-quan-doc', 'Ban Quản đốc', 'Quản đốc',
+        'Điều phối ca, chỉ đạo từ mail & bàn giao',
+        '#ef4444', 'shield-check', 'ban-quan-doc.glb', 'office-hq', 1, true,
+        JSON.stringify([
+          'Tiếp nhận chỉ đạo qua Outlook từ 2 anh quản lý',
+          'Tổng hợp tồn đọng & điều phối nhân lực 3 ca',
+          'Nhắc nhở định kỳ 13 file KPI cá nhân cuối tháng'
+        ])
+      ],
+      [
+        'khu-nghien', 'Khu Nghiền', 'Khu Nghiền',
+        'Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40',
+        '#22c55e', 'cog', 'khu-nghien.glb', 'mill-twin', 2, true,
+        JSON.stringify([
+          'Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)',
+          'Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung',
+          'Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly'
+        ])
+      ],
+      [
+        'van-hanh-ccr', 'Vận hành CCR', 'Vận hành CCR',
+        'Giám sát trung tâm, cảnh báo & chốt số liệu ca',
+        '#facc15', 'monitor-activity', 'van-hanh-ccr.glb', 'ccr-console', 3, true,
+        JSON.stringify([
+          'Giám sát nhiệt độ ra máy, dòng động cơ & lưu lượng cấp liệu',
+          'Đối chiếu tồn silo xi măng & chuyển mác PC40 / PCB40',
+          'Xuất số liệu báo cáo ca và lập dự thảo mail chốt Ca 3'
+        ])
+      ],
+      [
+        'khu-vo-bao', 'Khu Vô Bao', 'Khu Vô Bao',
+        'Đóng bao, kiểm soát trọng lượng & giao hàng LCR',
+        '#f97316', 'package-check', 'khu-vo-bao.glb', 'silo-pack', 4, true,
+        JSON.stringify([
+          'Theo dõi hoạt động cửa rút silo xi măng',
+          'Kiểm tra cân trọng lượng bao đạt chuẩn',
+          'Phối hợp tiến độ giao hàng xi măng LCR'
+        ])
+      ]
+    ];
+
+    defaults.forEach(function (row, idx) {
+      const r = idx + 2;
+      // Công thức Google Sheets locale Việt Nam dùng dấu chấm phẩy `;`
+      const fTotal = '=COUNTIF(CONG_VIEC!$B$2:$B; A' + r + ')';
+      const fDone = '=COUNTIFS(CONG_VIEC!$B$2:$B; A' + r + '; CONG_VIEC!$E$2:$E; "done")';
+      const fOverdue = '=COUNTIFS(CONG_VIEC!$B$2:$B; A' + r + '; CONG_VIEC!$E$2:$E; "<>done"; CONG_VIEC!$G$2:$G; "<"&TEXT(TODAY();"yyyy-mm-dd"); CONG_VIEC!$G$2:$G; "<>")';
+      nodeSheet.appendRow(row.concat([fTotal, fDone, fOverdue]));
+    });
+  }
+
+  // 2. Sheet CONG_VIEC
+  const taskSheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+  if (taskSheet.getLastRow() === 0) {
+    taskSheet.appendRow([
+      'id', 'node_id', 'title', 'description', 'status', 'priority',
+      'due_date', 'source', 'source_ref', 'assignee', 'shift',
+      'created_at', 'updated_at', 'updated_by',
+      'ai_agent', 'ai_action', 'ai_status', 'ai_result'
+    ]);
+  }
+
+  // 3. Sheet TRANG_THAI_FILE_Z
+  const zSheet = getOrCreateSheet_(ss, SHEETS.ZFILES);
+  if (zSheet.getLastRow() === 0) {
+    zSheet.appendRow([
+      'id', 'name', 'file_path', 'exists', 'status', 'modified_at',
+      'size_kb', 'stale_hours', 'summary_note', 'last_synced_at'
+    ]);
+    const now = new Date().toISOString();
+    [
+      ['silo-withdraw', 'Cửa rút silo xi măng', '', false, 'unknown', '', 0, 10, 'Chờ đồng bộ từ cầu nối ổ Z:', now],
+      ['clinker-cement', 'Báo cáo clinker - xi măng', '', false, 'unknown', '', 0, 10, 'Chờ đồng bộ từ cầu nối ổ Z:', now],
+      ['quick-report', 'Báo cáo nhanh', '', false, 'unknown', '', 0, 10, 'Chờ đồng bộ từ cầu nối ổ Z:', now],
+      ['delivery-lcr', 'Báo cáo tình hình giao hàng xi măng LCR', '', false, 'unknown', '', 0, 12, 'Chờ đồng bộ từ cầu nối ổ Z:', now]
+    ].forEach(function (row) {
+      zSheet.appendRow(row);
+    });
+  }
+
+  // 4. Sheet KPI_CUOI_THANG (13 file cá nhân mẫu ẩn danh NV01..NV13)
+  const kpiSheet = getOrCreateSheet_(ss, SHEETS.KPI);
+  if (kpiSheet.getLastRow() === 0) {
+    kpiSheet.appendRow([
+      'slot_id', 'label', 'file_hint', 'month_key',
+      'excel_filled', 'zalo_sent', 'note', 'updated_at', 'updated_by'
+    ]);
+    const currentMonth = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM');
+    for (let i = 1; i <= 13; i++) {
+      const code = 'NV' + String(i).padStart(2, '0');
+      kpiSheet.appendRow([
+        code,
+        'Nhân sự ca ' + code + ' (đổi tên trên Sheet)',
+        'KPI_' + code + '_' + currentMonth + '.xlsx',
+        currentMonth,
+        false,
+        false,
+        '',
+        new Date().toISOString(),
+        'system'
+      ]);
+    }
+  }
+
+  // 5. Sheet LICH_SU_MAIL_CA3
+  const mailSheet = getOrCreateSheet_(ss, SHEETS.SHIFT3_MAIL);
+  if (mailSheet.getLastRow() === 0) {
+    mailSheet.appendRow([
+      'id', 'created_at', 'created_by', 'shift_date', 'to_list', 'cc_list',
+      'subject', 'body_preview', 'delivery_mode', 'draft_id'
+    ]);
+  }
+
+  // 6. Sheet NHAT_KY_DONG_BO
+  const logSheet = getOrCreateSheet_(ss, SHEETS.SYNC_LOG);
+  if (logSheet.getLastRow() === 0) {
+    logSheet.appendRow(['timestamp', 'source', 'status', 'detail']);
+  }
+
+  Logger.log('Đã khởi tạo xong các sheet cho VICEM 3D Operational Hub.');
+}
+
+/* ============================================================================
+ * 3. XÁC THỰC & QUẢN LÝ PHIÊN (CacheService + Script Properties)
+ * ============================================================================ */
+
+function handleLogin_(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const salt = props.getProperty('AUTH_SALT');
+  const usersJson = props.getProperty('AUTH_USERS_JSON');
+
+  if (!salt || !usersJson) {
+    return {
+      ok: false,
+      code: 'AUTH_NOT_CONFIGURED',
+      message: 'Backend chưa cấu hình AUTH_SALT / AUTH_USERS_JSON trong Script Properties.'
+    };
+  }
+
+  const username = String(payload.username || '').trim().toLowerCase();
+  const password = String(payload.password || '');
+  if (!username || !password) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập đầy đủ tài khoản và mật khẩu/PIN.' };
+  }
+
+  const users = JSON.parse(usersJson);
+  const record = users[username];
+  const candidateHash = hashSecret_(salt, password);
+
+  if (!record || !constantTimeEquals_(candidateHash, String(record.hash || ''))) {
+    // Ghi log tối thiểu (không lưu mật khẩu)
+    appendSyncLog_('auth', 'denied', 'Đăng nhập thất bại cho user: ' + username);
+    return { ok: false, code: 'INVALID_CREDENTIALS', message: 'Sai tài khoản hoặc mật khẩu/PIN.' };
+  }
+
+  const token = generateRandomToken_(32);
+  const userInfo = {
+    username: username,
+    displayName: record.displayName || username,
+    role: record.role || 'foreman'
+  };
+
+  const sessionData = {
+    user: userInfo,
+    createdAt: new Date().toISOString()
+  };
+
+  CacheService.getScriptCache().put(SESSION_PREFIX + token, JSON.stringify(sessionData), SESSION_TTL_SECONDS);
+  appendSyncLog_('auth', 'ok', 'Đăng nhập thành công: ' + username);
+
+  return {
+    ok: true,
+    token: token,
+    user: userInfo,
+    expiresIn: SESSION_TTL_SECONDS
+  };
+}
+
+function handleLogout_(payload) {
+  const token = String(payload.token || '').trim();
+  if (token) {
+    CacheService.getScriptCache().remove(SESSION_PREFIX + token);
+  }
+  return { ok: true };
+}
+
+function requireSession_(token) {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    return { ok: false, code: 'UNAUTHORIZED', message: 'Thiếu session token. Vui lòng đăng nhập lại.' };
+  }
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get(SESSION_PREFIX + cleanToken);
+  if (!raw) {
+    return { ok: false, code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' };
+  }
+
+  // Gia hạn sliding TTL tối đa 21600s (6 giờ)
+  cache.put(SESSION_PREFIX + cleanToken, raw, SESSION_TTL_SECONDS);
+  const parsed = JSON.parse(raw);
+  return { ok: true, user: parsed.user };
+}
+
+function requireBridgeKey_(bridgeKey) {
+  const props = PropertiesService.getScriptProperties();
+  const salt = props.getProperty('AUTH_SALT');
+  const expectedHash = props.getProperty('BRIDGE_API_KEY_HASH');
+
+  if (!salt || !expectedHash) {
+    return { ok: false, code: 'BRIDGE_NOT_CONFIGURED', message: 'Chưa cấu hình BRIDGE_API_KEY_HASH trong Script Properties.' };
+  }
+  const incomingHash = hashSecret_(salt, String(bridgeKey || ''));
+  if (!constantTimeEquals_(incomingHash, expectedHash)) {
+    appendSyncLog_('bridge', 'denied', 'Bridge API key không hợp lệ.');
+    return { ok: false, code: 'UNAUTHORIZED', message: 'Bridge API key không hợp lệ.' };
+  }
+  return { ok: true };
+}
+
+/* ============================================================================
+ * 4. NGHIỆP VỤ ĐỌC / GHI DỮ LIỆU
+ * ============================================================================ */
+
+function handleBootstrap_(user) {
+  const ss = getSpreadsheet_();
+  const nodes = readNodes_(ss);
+  const tasks = readTasks_(ss);
+  const zFiles = readZFiles_(ss);
+  const kpiItems = readKpiItems_(ss);
+
+  const props = PropertiesService.getScriptProperties();
+  return {
+    ok: true,
+    user: user,
+    nodes: nodes,
+    tasks: tasks,
+    zFiles: zFiles,
+    kpiItems: kpiItems,
+    meta: {
+      serverTime: new Date().toISOString(),
+      timezone: Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh',
+      geminiConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
+      shift3MailDefaults: {
+        to: props.getProperty('SHIFT3_MAIL_TO') || '',
+        cc: props.getProperty('SHIFT3_MAIL_CC') || ''
+      },
+      sheetsFormulaSeparator: ';'
+    }
+  };
+}
+
+function handleUpsertTask_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+    const input = payload.task || {};
+    const title = String(input.title || '').trim();
+    if (!title) {
+      return { ok: false, code: 'INVALID_INPUT', message: 'Tiêu đề công việc không được để trống.' };
+    }
+
+    const now = new Date().toISOString();
+    const taskId = String(input.id || ('TSK-' + Utilities.getUuid().slice(0, 8).toUpperCase())).trim();
+    const nodeId = String(input.nodeId || 'ban-quan-doc').trim();
+    const status = VALID_STATUSES.indexOf(input.status) >= 0 ? input.status : 'todo';
+    const priority = VALID_PRIORITIES.indexOf(input.priority) >= 0 ? input.priority : 'medium';
+    const dueDate = String(input.dueDate || '').trim();
+    const source = String(input.source || 'manual').trim();
+    const sourceRef = String(input.sourceRef || '').trim();
+    const assignee = String(input.assignee || '').trim();
+    const shift = String(input.shift || '').trim();
+    const description = String(input.description || '').trim();
+
+    const rowIdx = findRowByColumnValue_(sheet, 1, taskId);
+    const rowData = [
+      taskId, nodeId, title, description, status, priority,
+      dueDate, source, sourceRef, assignee, shift,
+      rowIdx > 0 ? String(sheet.getRange(rowIdx, 12).getValue() || now) : now,
+      now,
+      user.username,
+      String(input.aiAgent || '').trim(),
+      String(input.aiAction || '').trim(),
+      String(input.aiStatus || '').trim(),
+      String(input.aiResult || '').slice(0, 4000)
+    ];
+
+    if (rowIdx > 0) {
+      sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      sheet.appendRow(rowData);
+    }
+
+    return {
+      ok: true,
+      task: rowToTaskObject_(rowData)
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleMoveTask_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const taskId = String(payload.taskId || '').trim();
+    const status = String(payload.status || '').trim();
+    if (!taskId || VALID_STATUSES.indexOf(status) < 0) {
+      return { ok: false, code: 'INVALID_INPUT', message: 'taskId hoặc trạng thái không hợp lệ.' };
+    }
+
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+    const rowIdx = findRowByColumnValue_(sheet, 1, taskId);
+    if (rowIdx <= 0) {
+      return { ok: false, code: 'NOT_FOUND', message: 'Không tìm thấy công việc.' };
+    }
+
+    const now = new Date().toISOString();
+    sheet.getRange(rowIdx, 5).setValue(status);
+    sheet.getRange(rowIdx, 13).setValue(now);
+    sheet.getRange(rowIdx, 14).setValue(user.username);
+
+    const updated = sheet.getRange(rowIdx, 1, 1, 14).getValues()[0];
+    return { ok: true, task: rowToTaskObject_(updated) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleDeleteTask_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const taskId = String(payload.taskId || '').trim();
+    if (!taskId) {
+      return { ok: false, code: 'INVALID_INPUT', message: 'Thiếu taskId.' };
+    }
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+    const rowIdx = findRowByColumnValue_(sheet, 1, taskId);
+    if (rowIdx <= 0) {
+      return { ok: false, code: 'NOT_FOUND', message: 'Không tìm thấy công việc.' };
+    }
+    sheet.deleteRow(rowIdx);
+    appendSyncLog_('task', 'deleted', user.username + ' xóa ' + taskId);
+    return { ok: true, deletedId: taskId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleUpdateKpiItem_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const slotId = String(payload.slotId || '').trim();
+    if (!slotId) return { ok: false, code: 'INVALID_INPUT', message: 'Thiếu slotId.' };
+
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.KPI);
+    const rowIdx = findRowByColumnValue_(sheet, 1, slotId);
+    if (rowIdx <= 0) {
+      return { ok: false, code: 'NOT_FOUND', message: 'Không tìm thấy mục KPI: ' + slotId };
+    }
+
+    const row = sheet.getRange(rowIdx, 1, 1, 9).getValues()[0];
+    if (typeof payload.label === 'string' && payload.label.trim()) row[1] = payload.label.trim();
+    if (typeof payload.fileHint === 'string') row[2] = payload.fileHint.trim();
+    if (typeof payload.monthKey === 'string' && payload.monthKey.trim()) row[3] = payload.monthKey.trim();
+    if (typeof payload.excelFilled === 'boolean') row[4] = payload.excelFilled;
+    if (typeof payload.zaloSent === 'boolean') row[5] = payload.zaloSent;
+    if (typeof payload.note === 'string') row[6] = payload.note.trim();
+    row[7] = new Date().toISOString();
+    row[8] = user.username;
+
+    sheet.getRange(rowIdx, 1, 1, 9).setValues([row]);
+    return { ok: true, item: rowToKpiObject_(row) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
+ * 5. CẦU NỐI LOCAL (OUTLOOK DESKTOP + 4 FILE EXCEL Ổ Z:)
+ * ============================================================================ */
+
+function handleBridgeSyncOutlook_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+    const existingRefs = readColumnSet_(sheet, 9); // cột source_ref chứa EntryID
+
+    let inserted = 0;
+    let skipped = 0;
+    const now = new Date().toISOString();
+
+    items.forEach(function (item) {
+      const entryId = String(item.entryId || '').trim();
+      const title = String(item.subject || '').trim();
+      if (!entryId || !title) {
+        skipped++;
+        return;
+      }
+      if (existingRefs[entryId]) {
+        skipped++;
+        return;
+      }
+      const taskId = 'MAIL-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+      const nodeId = String(item.nodeId || 'ban-quan-doc').trim();
+      const priority = VALID_PRIORITIES.indexOf(item.priority) >= 0 ? item.priority : 'medium';
+      const dueDate = String(item.dueDate || '').trim();
+      const description = String(item.snippet || '').slice(0, 1200);
+      const assignee = String(item.sender || 'Outlook').trim();
+
+      sheet.appendRow([
+        taskId, nodeId, title, description, 'todo', priority,
+        dueDate, 'outlook', entryId, assignee, String(item.folderName || ''),
+        item.receivedAt || now, now, 'sync_bridge'
+      ]);
+      existingRefs[entryId] = true;
+      inserted++;
+    });
+
+    appendSyncLog_('outlook_bridge', 'ok', 'Thêm mới: ' + inserted + ', bỏ qua trùng: ' + skipped);
+    return { ok: true, inserted: inserted, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBridgeSyncZFiles_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const files = Array.isArray(payload.files) ? payload.files : [];
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.ZFILES);
+    const now = new Date().toISOString();
+    let updated = 0;
+
+    files.forEach(function (f) {
+      const id = String(f.id || '').trim();
+      if (!id) return;
+      const rowData = [
+        id,
+        String(f.name || id),
+        String(f.path || ''),
+        Boolean(f.exists),
+        String(f.status || 'unknown'),
+        String(f.modifiedAt || ''),
+        Number(f.sizeKb || 0),
+        Number(f.staleHours || 10),
+        String(f.summaryNote || '').slice(0, 500),
+        now
+      ];
+      const rowIdx = findRowByColumnValue_(sheet, 1, id);
+      if (rowIdx > 0) {
+        sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+      } else {
+        sheet.appendRow(rowData);
+      }
+      updated++;
+    });
+
+    appendSyncLog_('zdrive_bridge', 'ok', 'Cập nhật trạng thái ' + updated + ' file ổ Z:');
+    return { ok: true, updated: updated };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
+ * 6. TRỢ LÝ GEMINI (TỐI ƯU TOKEN) & BẢN NHÁP MAIL CHỐT CA 3
+ * ============================================================================ */
+
+function handleGeminiAssist_(payload, user) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: 'GEMINI_NOT_CONFIGURED',
+      message: 'Chưa thiết lập GEMINI_API_KEY trong Script Properties của Apps Script.'
+    };
+  }
+
+  const model = String(props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+  const mode = String(payload.mode || 'compact') === 'deep' ? 'deep' : 'compact';
+  const taskType = String(payload.taskType || 'qa').trim();
+  const prompt = String(payload.prompt || '').trim();
+  const contextText = String(payload.context || '').slice(0, mode === 'deep' ? 16000 : 5000);
+
+  if (!prompt) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập nội dung cần hỏi.' };
+  }
+
+  const systemInstruction = [
+    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM35.3 — PC40 / PCB40).',
+    'Trả lời ngắn gọn, rõ ràng, thực dụng bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
+    'Không bịa số liệu đo không có trong ngữ cảnh; nếu thiếu số liệu, đánh dấu [CẦN BỔ SUNG].',
+    'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu (có đính kèm giới hạn)' : 'Gọn (tiết kiệm token)') + '.',
+    'Loại tác vụ: ' + taskType + '.'
+  ].join('\n');
+
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const requestBody = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: (contextText ? '### NGỮ CẢNH KỸ THUẬT\n' + contextText + '\n\n' : '') +
+              '### YÊU CẦU TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
+          }
+        ]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: mode === 'deep' ? 1400 : 900
+    }
+  };
+
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': apiKey },
+    payload: JSON.stringify(requestBody),
+    muteHttpExceptions: true
+  });
+
+  const status = res.getResponseCode();
+  const data = JSON.parse(res.getContentText() || '{}');
+  if (status < 200 || status >= 300) {
+    return {
+      ok: false,
+      code: 'GEMINI_ERROR',
+      message: (data.error && data.error.message) || ('Lỗi gọi Gemini API (HTTP ' + status + ')')
+    };
+  }
+
+  const candidate = data.candidates && data.candidates[0];
+  const answer = candidate && candidate.content && candidate.content.parts
+    ? candidate.content.parts.map(function (p) { return p.text || ''; }).join('')
+    : '';
+
+  return {
+    ok: true,
+    answer: answer,
+    model: model,
+    usage: data.usageMetadata || null
+  };
+}
+
+function handleConfirmShift3Draft_(payload, user) {
+  if (payload.confirmed !== true) {
+    return {
+      ok: false,
+      code: 'CONFIRMATION_REQUIRED',
+      message: 'Cần xác nhận của anh trước khi tạo/gửi bản nháp mail chốt Ca 3.'
+    };
+  }
+
+  const to = String(payload.to || '').trim();
+  const cc = String(payload.cc || '').trim();
+  const subject = String(payload.subject || '').trim();
+  const body = String(payload.body || '').trim();
+  const shiftDate = String(payload.shiftDate || Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'));
+
+  if (!subject || !body) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Thiếu tiêu đề hoặc nội dung mail chốt Ca 3.' };
+  }
+
+  let deliveryMode = 'logged_only';
+  let draftId = '';
+  let message = 'Đã lưu bản nháp vào sheet LICH_SU_MAIL_CA3 (chưa cấp quyền Gmail hoặc chưa nhập người nhận).';
+
+  if (to) {
+    try {
+      const draft = GmailApp.createDraft(to, subject, body, cc ? { cc: cc } : {});
+      draftId = draft.getId();
+      deliveryMode = 'gmail_draft';
+      message = 'Đã tạo bản nháp trong Gmail thành công (không tự động gửi ra ngoài).';
+    } catch (err) {
+      deliveryMode = 'logged_fallback';
+      message = 'Đã lưu nội dung vào LICH_SU_MAIL_CA3. Chưa tạo được Gmail draft: ' + err.message;
+    }
+  }
+
+  const ss = getSpreadsheet_();
+  const sheet = getOrCreateSheet_(ss, SHEETS.SHIFT3_MAIL);
+  const recordId = 'MAIL3-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+  sheet.appendRow([
+    recordId,
+    new Date().toISOString(),
+    user.username,
+    shiftDate,
+    to,
+    cc,
+    subject,
+    body.slice(0, 1500),
+    deliveryMode,
+    draftId
+  ]);
+
+  appendSyncLog_('shift3_mail', deliveryMode, user.username + ' xác nhận nháp ' + recordId);
+  return {
+    ok: true,
+    recordId: recordId,
+    deliveryMode: deliveryMode,
+    draftId: draftId,
+    message: message
+  };
+}
+
+/* ============================================================================
+ * 7. HÀM ĐỌC SHEET & TIỆN ÍCH NỘI BỘ
+ * ============================================================================ */
+
+function getSpreadsheet_() {
+  const id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  throw new Error('Chưa cấu hình SPREADSHEET_ID trong Script Properties.');
+}
+
+function getOrCreateSheet_(ss, name) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+  }
+  return sheet;
+}
+
+function readNodes_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.NODES);
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const rows = sheet.getRange(2, 1, lastRow - 1, 14).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(function (r) {
+      let highlights = [];
+      try { highlights = r[10] ? JSON.parse(String(r[10])) : []; } catch (_) { highlights = []; }
+      return {
+        id: String(r[0]).trim(),
+        name: String(r[1] || r[0]).trim(),
+        shortName: String(r[2] || r[1] || r[0]).trim(),
+        subtitle: String(r[3] || '').trim(),
+        color: String(r[4] || '#00e5ff').trim(),
+        icon: String(r[5] || 'box').trim(),
+        modelFile: String(r[6] || '').trim(),
+        fallbackShape: String(r[7] || 'octahedron').trim(),
+        order: Number(r[8] || 99),
+        enabled: r[9] === true || String(r[9]).toLowerCase() === 'true',
+        highlights: Array.isArray(highlights) ? highlights : []
+      };
+    })
+    .filter(function (n) { return n.enabled; })
+    .sort(function (a, b) { return a.order - b.order; });
+}
+
+function readTasks_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const colCount = Math.max(14, Math.min(sheet.getLastColumn(), 18));
+  const rows = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(rowToTaskObject_);
+}
+
+function rowToTaskObject_(r) {
+  return {
+    id: String(r[0] || '').trim(),
+    nodeId: String(r[1] || 'ban-quan-doc').trim(),
+    title: String(r[2] || '').trim(),
+    description: String(r[3] || '').trim(),
+    status: VALID_STATUSES.indexOf(String(r[4]).trim()) >= 0 ? String(r[4]).trim() : 'todo',
+    priority: VALID_PRIORITIES.indexOf(String(r[5]).trim()) >= 0 ? String(r[5]).trim() : 'medium',
+    dueDate: normalizeDateCell_(r[6]),
+    source: String(r[7] || 'manual').trim(),
+    sourceRef: String(r[8] || '').trim(),
+    assignee: String(r[9] || '').trim(),
+    shift: String(r[10] || '').trim(),
+    createdAt: normalizeDateTimeCell_(r[11]),
+    updatedAt: normalizeDateTimeCell_(r[12]),
+    updatedBy: String(r[13] || '').trim(),
+    aiAgent: String(r[14] || '').trim(),
+    aiAction: String(r[15] || '').trim(),
+    aiStatus: String(r[16] || '').trim(),
+    aiResult: String(r[17] || '').trim()
+  };
+}
+
+function readZFiles_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.ZFILES);
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const rows = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(function (r) {
+      return {
+        id: String(r[0]).trim(),
+        name: String(r[1] || r[0]).trim(),
+        path: String(r[2] || '').trim(),
+        exists: r[3] === true || String(r[3]).toLowerCase() === 'true',
+        status: String(r[4] || 'unknown').trim(),
+        modifiedAt: normalizeDateTimeCell_(r[5]),
+        sizeKb: Number(r[6] || 0),
+        staleHours: Number(r[7] || 10),
+        summaryNote: String(r[8] || '').trim(),
+        lastSyncedAt: normalizeDateTimeCell_(r[9])
+      };
+    });
+}
+
+function readKpiItems_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.KPI);
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const rows = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(rowToKpiObject_);
+}
+
+function rowToKpiObject_(r) {
+  return {
+    slotId: String(r[0]).trim(),
+    label: String(r[1] || r[0]).trim(),
+    fileHint: String(r[2] || '').trim(),
+    monthKey: String(r[3] || '').trim(),
+    excelFilled: r[4] === true || String(r[4]).toLowerCase() === 'true',
+    zaloSent: r[5] === true || String(r[5]).toLowerCase() === 'true',
+    note: String(r[6] || '').trim(),
+    updatedAt: normalizeDateTimeCell_(r[7]),
+    updatedBy: String(r[8] || '').trim()
+  };
+}
+
+function findRowByColumnValue_(sheet, colIndex, value) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return -1;
+  const values = sheet.getRange(2, colIndex, lastRow - 1, 1).getValues();
+  const target = String(value).trim();
+  for (let i = 0; i < values.length; i++) {
+    if (String(values[i][0]).trim() === target) {
+      return i + 2;
+    }
+  }
+  return -1;
+}
+
+function readColumnSet_(sheet, colIndex) {
+  const set = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return set;
+  const values = sheet.getRange(2, colIndex, lastRow - 1, 1).getValues();
+  values.forEach(function (v) {
+    const k = String(v[0] || '').trim();
+    if (k) set[k] = true;
+  });
+  return set;
+}
+
+function appendSyncLog_(source, status, detail) {
+  try {
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.SYNC_LOG);
+    sheet.appendRow([new Date().toISOString(), source, status, String(detail || '').slice(0, 400)]);
+  } catch (_) {
+    // Bỏ qua lỗi ghi log phụ để không làm gián đoạn luồng chính
+  }
+}
+
+function normalizeDateCell_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  }
+  return String(val).trim().slice(0, 10);
+}
+
+function normalizeDateTimeCell_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return val.toISOString();
+  }
+  return String(val).trim();
+}
+
+function hashSecret_(salt, secret) {
+  const digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    salt + ':' + secret,
+    Utilities.Charset.UTF_8
+  );
+  return digest
+    .map(function (b) {
+      const v = (b < 0 ? b + 256 : b).toString(16);
+      return v.length === 1 ? '0' + v : v;
+    })
+    .join('');
+}
+
+function constantTimeEquals_(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (strA.length !== strB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function generateRandomToken_(byteLen) {
+  const raw = Utilities.getUuid() + Utilities.getUuid() + Date.now().toString(36);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return digest
+    .slice(0, Math.min(byteLen || 32, 32))
+    .map(function (b) {
+      const v = (b < 0 ? b + 256 : b).toString(16);
+      return v.length === 1 ? '0' + v : v;
+    })
+    .join('');
+}
+
+function parseRequestBody_(e) {
+  if (!e || !e.postData || !e.postData.contents) return {};
+  return JSON.parse(e.postData.contents);
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function errorResponse_(err) {
+  return {
+    ok: false,
+    code: 'SERVER_ERROR',
+    message: err && err.message ? err.message : String(err)
+  };
+}

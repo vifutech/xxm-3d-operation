@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "title": "XXM 3D OPERATION",
+  "core": {
+    "id": "core-hub",
+    "name": "Ca trực & Hồ sơ ổ Z:",
+    "shifts": [
+      { "id": "ca1", "name": "Ca 1", "range": "07:00–15:00", "startHour": 7, "endHour": 15 },
+      { "id": "ca2", "name": "Ca 2", "range": "15:00–23:00", "startHour": 15, "endHour": 23 },
+      { "id": "ca3", "name": "Ca 3", "range": "23:00–07:00", "startHour": 23, "endHour": 7 }
+    ],
+    "zFiles": [
+      { "id": "silo-withdraw", "name": "Cửa rút silo xi măng", "staleHours": 10 },
+      { "id": "clinker-cement", "name": "Báo cáo clinker - xi măng", "staleHours": 10 },
+      { "id": "quick-report", "name": "Báo cáo nhanh", "staleHours": 10 },
+      { "id": "delivery-lcr", "name": "Báo cáo tình hình giao hàng xi măng LCR", "staleHours": 12 }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "ban-quan-doc",
+      "name": "Ban Quản đốc",
+      "shortName": "Quản đốc",
+      "subtitle": "Điều phối ca, chỉ đạo từ mail & bàn giao",
+      "color": "#ef4444",
+      "icon": "shield-check",
+      "modelFile": "ban-quan-doc.glb",
+      "fallbackShape": "office-hq",
+      "order": 1,
+      "enabled": true,
+      "highlights": [
+        "Tiếp nhận chỉ đạo qua Outlook từ 2 anh quản lý",
+        "Tổng hợp tồn đọng & điều phối nhân lực 3 ca",
+        "Nhắc nhở định kỳ 13 file KPI cá nhân cuối tháng"
+      ]
+    },
+    {
+      "id": "khu-nghien",
+      "name": "Khu Nghiền",
+      "shortName": "Khu Nghiền",
+      "subtitle": "Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40",
+      "color": "#22c55e",
+      "icon": "cog",
+      "modelFile": "khu-nghien.glb",
+      "fallbackShape": "mill-twin",
+      "order": 2,
+      "enabled": true,
+      "highlights": [
+        "Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)",
+        "Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung",
+        "Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly"
+      ]
+    },
+    {
+      "id": "van-hanh-ccr",
+      "name": "Vận hành CCR",
+      "shortName": "Vận hành CCR",
+      "subtitle": "Giám sát trung tâm, cảnh báo & chốt số liệu ca",
+      "color": "#facc15",
+      "icon": "monitor-activity",
+      "modelFile": "van-hanh-ccr.glb",
+      "fallbackShape": "ccr-console",
+      "order": 3,
+      "enabled": true,
+      "highlights": [
+        "Giám sát nhiệt độ ra máy, dòng động cơ & lưu lượng cấp liệu",
+        "Đối chiếu tồn silo xi măng & chuyển mác PC40 / PCB40",
+        "Xuất số liệu báo cáo ca và lập dự thảo mail chốt Ca 3"
+      ]
+    },
+    {
+      "id": "khu-vo-bao",
+      "name": "Khu Vô Bao",
+      "shortName": "Khu Vô Bao",
+      "subtitle": "Đóng bao, kiểm soát trọng lượng & giao hàng LCR",
+      "color": "#f97316",
+      "icon": "package-check",
+      "modelFile": "khu-vo-bao.glb",
+      "fallbackShape": "silo-pack",
+      "order": 4,
+      "enabled": true,
+      "highlights": [
+        "Theo dõi hoạt động cửa rút silo xi măng",
+        "Kiểm tra cân trọng lượng bao đạt chuẩn",
+        "Phối hợp tiến độ giao hàng xi măng LCR"
+      ]
+    }
+  ]
+}

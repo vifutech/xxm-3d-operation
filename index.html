@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="XXM 3D OPERATION — Quản lý điều hành Đốc công xi măng nội bộ" />
+  <title>XXM 3D OPERATION</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
+</head>
+<body>
+  <!-- ===================================================================== -->
+  <!-- 1. MÀN HÌNH ĐĂNG NHẬP KÍNH MỜ (KHÔNG TẢI DỮ LIỆU THẬT TRƯỚC XÁC THỰC) -->
+  <!-- ===================================================================== -->
+  <div id="auth-gate" class="auth-gate">
+    <div class="auth-backdrop-grid"></div>
+    <div class="auth-card glass-strong">
+      <div class="auth-brand">
+        <div class="vicem-logo-wrap" data-vicem-logo="lg">
+          <img
+            class="vicem-logo-img is-lg"
+            src="./assets/vicem-logo.svg"
+            alt="VICEM Logo"
+            data-fallback-src="./assets/vicem-logo.png"
+          />
+          <span class="vicem-logo-fallback is-lg hidden">VICEM</span>
+        </div>
+        <h1>XXM 3D OPERATION</h1>
+        <p>Quản lý điều hành — Xác thực trước khi truy cập</p>
+      </div>
+
+      <div id="auth-logo-hint" class="auth-logo-hint hidden">
+        Chưa tìm thấy file logo gốc. Đặt <code>assets/vicem-logo.svg</code> (hoặc <code>.png</code>) để hiển thị logo VICEM chính thức.
+      </div>
+
+      <form id="login-form" class="auth-form" autocomplete="off">
+        <div class="field">
+          <label for="login-username">Tài khoản</label>
+          <input id="login-username" class="input" type="text" placeholder="Ví dụ: doccong" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Mật khẩu / PIN</label>
+          <input id="login-password" class="input" type="password" placeholder="Nhập mật khẩu hoặc PIN nội bộ" required />
+        </div>
+
+        <details id="api-url-details" class="auth-details">
+          <summary>Cấu hình URL Backend Google Apps Script</summary>
+          <div class="field">
+            <label for="login-api-url">Web App URL (lưu cục bộ trên trình duyệt này)</label>
+            <input
+              id="login-api-url"
+              class="input"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+            />
+          </div>
+        </details>
+
+        <div id="auth-error" class="auth-error hidden"></div>
+
+        <button id="login-submit-btn" type="submit" class="btn btn-primary">
+          <i data-lucide="key-round"></i>
+          <span>Đăng nhập hệ thống</span>
+        </button>
+      </form>
+
+      <div class="auth-divider">hoặc</div>
+
+      <button id="demo-mode-btn" type="button" class="btn">
+        <i data-lucide="play-circle" class="ic-cyan"></i>
+        <span>Xem thử giao diện (Dữ liệu mô phỏng)</span>
+      </button>
+
+      <div class="auth-foot">
+        <span>Sản phẩm nội bộ VICEM</span>
+        <button id="auth-theme-btn" type="button" class="btn btn-sm btn-ghost">
+          <i data-lucide="sun-moon" class="ic-yellow"></i>
+          <span>Sáng / Tối</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. ỨNG DỤNG CHÍNH (ẨN HOÀN TOÀN KHI CHƯA ĐĂNG NHẬP)                   -->
+  <!-- ===================================================================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Top Glass Header -->
+    <header class="top-header glass-panel">
+      <div class="header-left">
+        <div class="vicem-logo-wrap" data-vicem-logo="sm">
+          <img
+            class="vicem-logo-img"
+            src="./assets/vicem-logo.svg"
+            alt="VICEM Logo"
+            data-fallback-src="./assets/vicem-logo.png"
+          />
+          <span class="vicem-logo-fallback hidden">VICEM</span>
+        </div>
+        <div class="brand-titles">
+          <span class="brand-title">XXM 3D OPERATION</span>
+          <span class="brand-sub">Quản lý điều hành</span>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <button id="core-status-pill" type="button" class="shift-pill" title="Xem chi tiết ca trực & 4 file ổ Z:">
+          <span id="header-live-dot" class="live-dot"></span>
+          <strong id="header-shift-name">Ca --</strong>
+          <span id="header-shift-clock">--:--</span>
+        </button>
+        <span id="demo-badge" class="demo-chip hidden">Chế độ mô phỏng</span>
+      </div>
+
+      <nav class="header-actions">
+        <button id="open-kanban-btn" type="button" class="btn btn-sm">
+          <i data-lucide="layout-dashboard" class="ic-cyan"></i>
+          <span class="btn-label-hide-sm">Kanban</span>
+        </button>
+        <button id="open-settings-btn" type="button" class="btn btn-icon" title="Cài đặt">
+          <i data-lucide="sliders-horizontal" class="ic-blue"></i>
+        </button>
+      </nav>
+    </header>
+
+    <!-- 3D Carousel Viewport -->
+    <main id="scene-container" class="scene-container" aria-label="Vòng xoay điều hành 3D VICEM"></main>
+
+    <!-- Projected Glass Labels for Dynamic Nodes -->
+    <div id="node-labels-layer" class="node-labels-layer"></div>
+
+    <!-- Left Overview Sidebar (Tổng thể & Theo phòng ban) -->
+    <aside id="left-sidebar" class="left-sidebar glass-panel" aria-label="Tổng quan công việc">
+      <div class="sidebar-head">
+        <span class="sidebar-title">
+          <i data-lucide="activity" class="ic-blue"></i>
+          <span>Tổng quan công việc</span>
+        </span>
+        <div style="display:flex;gap:4px">
+          <button id="sidebar-add-task-btn" type="button" class="btn btn-icon btn-sm" title="Thêm việc mới">
+            <i data-lucide="plus" class="ic-green"></i>
+          </button>
+          <button id="sidebar-collapse-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Thu gọn thanh bên">
+            <i data-lucide="panel-left-close"></i>
+          </button>
+        </div>
+      </div>
+      <div id="sidebar-overall" class="sidebar-section"></div>
+      <div class="sidebar-divider"></div>
+      <div class="sidebar-label">Theo phòng ban / cụm</div>
+      <div id="sidebar-depts" class="sidebar-depts"></div>
+    </aside>
+
+    <button id="sidebar-expand-btn" type="button" class="sidebar-expand-btn glass-panel hidden" title="Mở thanh tổng quan">
+      <i data-lucide="panel-left-open" class="ic-blue"></i>
+    </button>
+
+    <!-- Standalone Floating Circular Neon Elon Musk AI Assistant (Bottom-Right) -->
+    <div id="elon-floating-widget" class="elon-floating-widget" aria-label="Trợ lý ảo Elon Musk">
+      <div id="elon-voice-bubble" class="elon-voice-bubble glass-strong hidden">
+        <span class="voice-eq"><i></i><i></i><i></i></span>
+        <span id="elon-voice-text">Đang lắng nghe lệnh giọng nói...</span>
+      </div>
+      <div class="elon-orb-wrap">
+        <div class="elon-neon-ring"></div>
+        <button id="open-assistant-btn" type="button" class="elon-orb-btn" title="Mở trợ lý ảo Elon Musk">
+          <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="elon-orb-img" />
+        </button>
+        <button id="elon-voice-btn" type="button" class="elon-mic-fab" title="Gọi / ra lệnh bằng giọng nói">
+          <i data-lucide="mic"></i>
+        </button>
+      </div>
+      <span class="elon-orb-label">Elon Musk</span>
+    </div>
+
+    <!-- Gesture Hint -->
+    <div class="viewport-hint glass-panel">
+      Kéo xoay 360° • Cuộn zoom • Nhấn cụm mở chi tiết
+    </div>
+  </div>
+
+  <!-- Shared Backdrop -->
+  <div id="overlay-backdrop" class="overlay-backdrop hidden"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 3. DRAWER: CHI TIẾT CỤM ĐƯỢC CHỌN                                     -->
+  <!-- ===================================================================== -->
+  <section id="node-drawer" class="drawer glass-strong hidden" aria-label="Chi tiết cụm">
+    <div class="drawer-head">
+      <div>
+        <h2 id="node-drawer-title">Cụm vận hành</h2>
+        <p id="node-drawer-sub" class="drawer-sub"></p>
+      </div>
+      <button type="button" class="btn btn-icon btn-ghost" data-close="node-drawer" title="Đóng">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="stats-row">
+        <div class="stat-box">
+          <div class="stat-label">Đã làm / Tổng</div>
+          <div id="node-stat-ratio" class="stat-val">0/0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Đang xử lý</div>
+          <div id="node-stat-progress" class="stat-val">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Trễ hạn</div>
+          <div id="node-stat-overdue" class="stat-val" style="color: var(--accent-amber)">0</div>
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size:0.78rem;font-weight:700;margin-bottom:6px;color:var(--text-secondary)">Trọng tâm cụm</div>
+        <ul id="node-highlights" class="highlight-list"></ul>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="font-size:0.84rem;font-weight:700">Công việc thuộc cụm</div>
+        <div style="display:flex;gap:6px">
+          <button id="node-open-kanban-btn" type="button" class="btn btn-sm">Mở Kanban lọc cụm</button>
+          <button id="node-add-task-btn" type="button" class="btn btn-sm btn-primary">
+            <i data-lucide="plus"></i>
+            <span>Thêm việc</span>
+          </button>
+        </div>
+      </div>
+      <div id="node-task-list" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 4. DRAWER: LÕI TRUNG TÂM (CA TRỰC & 4 FILE EXCEL Ổ Z:)                -->
+  <!-- ===================================================================== -->
+  <section id="core-drawer" class="drawer glass-strong hidden" aria-label="Ca trực và ổ Z">
+    <div class="drawer-head">
+      <div>
+        <h2><i data-lucide="radar" class="ic-blue"></i><span>Lõi điều hành ca trực</span></h2>
+        <p class="drawer-sub">Ca 1: 07:00–15:00 • Ca 2: 15:00–23:00 • Ca 3: 23:00–07:00</p>
+      </div>
+      <button type="button" class="btn btn-icon btn-ghost" data-close="core-drawer" title="Đóng">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div id="core-shift-cards" class="stats-row"></div>
+      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Trạng thái 4 file Excel báo cáo trên ổ Z:</div>
+      <div id="core-zfiles-detail" style="display:flex;flex-direction:column;gap:9px"></div>
+    </div>
+    <div class="drawer-foot">
+      <span style="font-size:0.74rem;color:var(--text-muted)">Cập nhật bởi cầu nối local <code>scripts/sync_bridge.py</code></span>
+      <button id="core-sync-btn" type="button" class="btn btn-sm">
+        <i data-lucide="refresh-cw" class="ic-cyan"></i>
+        <span>Tải lại dữ liệu</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 5. DRAWER: KANBAN 3 CỘT KÉO-THẢ                                       -->
+  <!-- ===================================================================== -->
+  <section id="kanban-drawer" class="drawer is-wide glass-strong hidden" aria-label="Bảng Kanban 3 cột">
+    <div class="drawer-head">
+      <div>
+        <h2><i data-lucide="layout-dashboard" class="ic-cyan"></i><span>Quản lý công việc 2 chiều</span></h2>
+        <p class="drawer-sub">Kéo-thả giữa 3 cột để thay đổi trạng thái công việc</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="kanban-add-task-btn" type="button" class="btn btn-sm btn-primary">
+          <i data-lucide="plus-circle"></i>
+          <span>Thêm việc</span>
+        </button>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="kanban-drawer" title="Đóng">
+          <i data-lucide="x" class="ic-red"></i>
+        </button>
+      </div>
+    </div>
+    <div class="drawer-body">
+      <div class="kanban-toolbar">
+        <div class="kanban-filters-dropdown">
+          <select id="kanban-node-filter" class="select" title="Lọc theo cụm">
+            <option value="all">Tất cả cụm</option>
+          </select>
+          <select id="kanban-status-filter" class="select" title="Lọc theo trạng thái">
+            <option value="all">Mọi trạng thái</option>
+            <option value="todo">Chưa thực hiện</option>
+            <option value="in_progress">Đang thực hiện</option>
+            <option value="done">Hoàn thành</option>
+            <option value="overdue">Quá hạn</option>
+          </select>
+          <select id="kanban-source-filter" class="select" title="Lọc theo nguồn">
+            <option value="all">Mọi nguồn</option>
+            <option value="outlook">Mail</option>
+            <option value="zalo">Zalo</option>
+            <option value="manual">Nhập tay</option>
+          </select>
+          <input id="kanban-search" class="input" placeholder="Tìm nhanh công việc..." />
+        </div>
+      </div>
+
+      <div id="kanban-board" class="kanban-grid"></div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK TỐI ƯU TOKEN                           -->
+  <!-- ===================================================================== -->
+  <section id="assistant-drawer" class="drawer is-assistant glass-strong hidden" aria-label="Trợ lý ảo Elon Musk">
+    <div class="drawer-head">
+      <div style="display:flex;align-items:center;gap:12px">
+        <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" />
+        <div>
+          <h2><span>Elon Musk</span></h2>
+          <p class="drawer-sub">Trợ lý ảo công nghệ số • RAG 3 tầng tối ưu token</p>
+        </div>
+      </div>
+      <button type="button" class="btn btn-icon btn-ghost" data-close="assistant-drawer" title="Đóng">
+        <i data-lucide="x" class="ic-red"></i>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="rag-box">
+        <div class="rag-row">
+          <div class="segmented" role="group" aria-label="Chế độ nạp ngữ cảnh">
+            <button id="rag-mode-compact" type="button" class="is-active">Gọn (Tiết kiệm)</button>
+            <button id="rag-mode-deep" type="button">Sâu (Chọn 1–2 file)</button>
+          </div>
+          <span id="rag-token-meter" class="token-meter">~0 token ngữ cảnh</span>
+        </div>
+
+        <div class="rag-row" style="font-size:0.76rem;color:var(--text-secondary)">
+          <span>Luôn nạp: <code>mill_snapshot.md</code> +</span>
+          <label style="display:inline-flex;align-items:center;gap:6px">
+            <select id="rag-incident-count" class="select" style="width:auto;padding:4px 8px;font-size:0.75rem">
+              <option value="3">3 sự cố gần nhất</option>
+              <option value="4">4 sự cố gần nhất</option>
+              <option value="5" selected>5 sự cố gần nhất</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="rag-deep-panel" class="hidden">
+          <div style="font-size:0.74rem;color:var(--text-muted);margin-bottom:6px">
+            Chọn tối đa <strong>2</strong> biên bản / mô tả ảnh trend để đính kèm:
+          </div>
+          <div id="rag-deep-list" class="deep-list"></div>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <button type="button" class="btn btn-sm" data-quick-prompt="qa">
+          <i data-lucide="wrench" class="ic-green"></i>
+          <span>Hỏi đáp máy nghiền</span>
+        </button>
+        <button type="button" class="btn btn-sm" data-quick-prompt="shift_report">
+          <i data-lucide="file-spreadsheet" class="ic-cyan"></i>
+          <span>Dự thảo báo cáo ca</span>
+        </button>
+        <button type="button" class="btn btn-sm btn-amber" data-quick-prompt="shift3_mail">
+          <i data-lucide="mail" class="ic-yellow"></i>
+          <span>Nháp mail chốt Ca 3</span>
+        </button>
+      </div>
+
+      <div id="chat-log" class="chat-log"></div>
+
+      <div class="chat-composer">
+        <textarea id="chat-input" class="textarea" rows="2" placeholder="Nhập câu hỏi kỹ thuật, dự thảo báo cáo ca, hoặc bấm micro nói lệnh..."></textarea>
+        <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Ra lệnh bằng giọng nói">
+          <i data-lucide="mic" class="ic-cyan"></i>
+        </button>
+        <button id="chat-send-btn" type="button" class="btn btn-primary" style="height:44px">
+          <i data-lucide="send"></i>
+          <span>Gửi</span>
+        </button>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span id="rag-status-note" style="font-size:0.72rem;color:var(--text-muted)">Sẵn sàng</span>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer">
+          <input id="chat-tts-toggle" type="checkbox" />
+          <span>Đọc trả lời</span>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer" title="Nghe nền từ khóa gọi 'Elon Musk' (tùy trình duyệt)">
+          <input id="chat-wake-toggle" type="checkbox" />
+          <span>Gọi rảnh tay</span>
+        </label>
+      </div>
+      <button id="open-shift3-confirm-btn" type="button" class="btn btn-sm btn-amber">
+        <i data-lucide="check-check"></i>
+        <span>Xác nhận nháp mail Ca 3</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 7. MODAL: THÊM / SỬA CÔNG VIỆC                                        -->
+  <!-- ===================================================================== -->
+  <div id="task-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card glass-strong">
+      <div class="drawer-head">
+        <div>
+          <h2 id="task-modal-title">Thêm công việc mới</h2>
+          <p class="drawer-sub">Nhập nhanh công việc từ Zalo, Mail hoặc phát sinh trực ca</p>
+        </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="task-modal">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="task-form" class="drawer-body">
+        <input id="task-id" type="hidden" />
+        <div class="field">
+          <label for="task-title">Tiêu đề công việc *</label>
+          <input id="task-title" class="input" required placeholder="Ví dụ: Kiểm tra độ rung LM53.3 đầu ca..." />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="task-node">Thuộc cụm</label>
+            <select id="task-node" class="select"></select>
+          </div>
+          <div class="field">
+            <label for="task-status">Cột Kanban</label>
+            <select id="task-status" class="select">
+              <option value="todo">Chưa thực hiện</option>
+              <option value="in_progress">Đang thực hiện</option>
+              <option value="done">Hoàn thành</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="task-priority">Mức ưu tiên</label>
+            <select id="task-priority" class="select">
+              <option value="low">Thấp</option>
+              <option value="medium" selected>Trung bình</option>
+              <option value="high">Cao / Gấp</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="task-due-trigger">Hạn xử lý</label>
+            <div class="datepicker-wrap">
+              <input id="task-due" type="hidden" />
+              <button id="task-due-trigger" type="button" class="datepicker-trigger">
+                <span id="task-due-display">Chọn ngày...</span>
+                <i data-lucide="calendar-days" class="ic-blue"></i>
+              </button>
+              <div id="task-calendar-pop" class="datepicker-popover hidden"></div>
+            </div>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="task-source">Nguồn việc</label>
+            <select id="task-source" class="select">
+              <option value="zalo">Zalo</option>
+              <option value="mail">Mail</option>
+              <option value="manual">Nhập tay</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="task-assignee">Phụ trách / Nguồn gửi</label>
+            <input id="task-assignee" class="input" placeholder="Ví dụ: Tổ cơ khí, Ca 2..." />
+          </div>
+        </div>
+        <div class="field">
+          <label for="task-desc">Mô tả / Ghi chú</label>
+          <textarea id="task-desc" class="textarea" rows="3" placeholder="Thông tin chi tiết cần theo dõi..."></textarea>
+        </div>
+
+        <div class="ai-assign-box">
+          <label class="ai-assign-toggle">
+            <input id="task-ai-enabled" type="checkbox" />
+            <span><i data-lucide="bot" class="ic-purple"></i> <strong>Gán AI tự thực hiện</strong> khi kéo sang <em>Đang thực hiện</em></span>
+          </label>
+          <div id="task-ai-options" class="form-grid-2 hidden" style="margin-top:8px">
+            <div class="field">
+              <label for="task-ai-agent">Trợ lý AI thực hiện</label>
+              <select id="task-ai-agent" class="select">
+                <option value="Antigravity">Antigravity</option>
+                <option value="Elon Musk">Elon Musk</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="task-ai-action">Tác vụ tự động</label>
+              <select id="task-ai-action" class="select">
+                <option value="shift_report_mail">Làm &amp; soạn gửi báo cáo ca</option>
+                <option value="shift_report_build">Làm báo cáo ca</option>
+                <option value="mill_analysis">Phân tích kỹ thuật nghiền</option>
+                <option value="custom_ai">Thực hiện theo mô tả việc</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button id="task-delete-btn" type="button" class="btn btn-icon btn-danger hidden" title="Xóa công việc">
+          <i data-lucide="trash-2"></i>
+        </button>
+        <div style="display:flex;gap:8px;margin-left:auto">
+          <button type="button" class="btn btn-sm" data-close="task-modal">Hủy</button>
+          <button id="task-save-btn" type="submit" form="task-form" class="btn btn-sm btn-primary">Lưu công việc</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 8. MODAL: XÁC NHẬN BẢN NHÁP MAIL CHỐT CA 3                            -->
+  <!-- ===================================================================== -->
+  <div id="mail-confirm-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card is-lg glass-strong">
+      <div class="drawer-head">
+        <div>
+          <h2><i data-lucide="mail-check"></i><span>Xác nhận bản nháp mail chốt Ca 3</span></h2>
+          <p class="drawer-sub">Hệ thống KHÔNG tự động gửi mail; anh kiểm tra nội dung và xác nhận để lưu bản nháp Gmail</p>
+        </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="mail-confirm-modal">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="mail-to">Người nhận (To)</label>
+            <input id="mail-to" class="input" placeholder="Nhập email khi cần tạo Gmail draft" />
+          </div>
+          <div class="field">
+            <label for="mail-cc">CC</label>
+            <input id="mail-cc" class="input" placeholder="Cách nhau bằng dấu phẩy" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="mail-subject">Tiêu đề email *</label>
+          <input id="mail-subject" class="input" />
+        </div>
+        <div class="field">
+          <label for="mail-body">Nội dung bản nháp *</label>
+          <textarea id="mail-body" class="textarea" rows="9"></textarea>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.82rem;cursor:pointer">
+          <input id="mail-confirm-check" type="checkbox" />
+          <span>Tôi đã rà soát số liệu và xác nhận tạo bản nháp mail chốt Ca 3.</span>
+        </label>
+      </div>
+      <div class="drawer-foot">
+        <button id="mail-copy-btn" type="button" class="btn btn-sm">
+          <i data-lucide="copy"></i>
+          <span>Chép nội dung</span>
+        </button>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-sm" data-close="mail-confirm-modal">Hủy</button>
+          <button id="mail-confirm-submit-btn" type="button" class="btn btn-sm btn-primary" disabled>
+            <i data-lucide="check"></i>
+            <span>Xác nhận tạo bản nháp</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 10. MODAL: CÀI ĐẶT (SÁNG/TỐI, XOAY 3D, KẾT NỐI, ĐĂNG XUẤT)            -->
+  <!-- ===================================================================== -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card glass-strong">
+      <div class="drawer-head">
+        <div>
+          <h2><i data-lucide="sliders-horizontal" class="ic-blue"></i><span>Cài đặt hiển thị &amp; phiên làm việc</span></h2>
+          <p class="drawer-sub">Tùy chỉnh được lưu tự động vào trình duyệt (localStorage)</p>
+        </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="settings-modal">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Giao diện Sáng / Tối</h4>
+            <p>Đồng bộ cả bầu trời 3D (Mặt trời ban ngày / Mặt trăng &amp; sao ban đêm)</p>
+          </div>
+          <div class="segmented">
+            <button id="theme-dark-btn" type="button">Tối</button>
+            <button id="theme-light-btn" type="button">Sáng</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Tự động xoay vòng 3D</h4>
+            <p>Mặc định tắt để kéo xoay 360° tự do bằng chuột/cảm ứng</p>
+          </div>
+          <label class="switch">
+            <input id="setting-autorotate" type="checkbox" />
+            <span></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Tốc độ tự xoay</h4>
+            <p id="setting-speed-val">0.30</p>
+          </div>
+          <input id="setting-speed" type="range" min="0.1" max="1.2" step="0.05" value="0.3" style="width:150px" />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Góc nghiêng camera</h4>
+            <p id="setting-pitch-val">22°</p>
+          </div>
+          <input id="setting-pitch" type="range" min="8" max="46" step="1" value="22" style="width:150px" />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Mật độ hạt neon (tối ưu FPS)</h4>
+            <p>Giảm xuống "Thấp" cho máy trạm cấu hình nhẹ</p>
+          </div>
+          <select id="setting-particles" class="select" style="width:140px;padding:6px 10px">
+            <option value="low">Thấp (80 hạt)</option>
+            <option value="medium" selected>Vừa (160 hạt)</option>
+            <option value="high">Cao (260 hạt)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Đặt lại góc nhìn mặc định</h4>
+            <p>Đưa vòng xoay về vị trí cân bằng trung tâm</p>
+          </div>
+          <button id="setting-reset-cam-btn" type="button" class="btn btn-sm">Đặt lại</button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h4>Tài khoản hiện hành</h4>
+            <p id="setting-user-info">Chưa đăng nhập</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button id="setting-sync-btn" type="button" class="btn btn-sm">
+              <i data-lucide="refresh-cw" class="ic-cyan"></i>
+              <span>Đồng bộ</span>
+            </button>
+            <button id="logout-btn" type="button" class="btn btn-sm btn-danger">
+              <i data-lucide="log-out" class="ic-red"></i>
+              <span>Đăng xuất</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
