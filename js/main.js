@@ -368,7 +368,6 @@ function initSceneIfNeeded() {
 async function enterAppAndLoadData() {
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
-  document.getElementById('demo-badge')?.classList.toggle('hidden', !state.demoMode);
 
   initSceneIfNeeded();
   refreshIcons();
@@ -608,15 +607,21 @@ function bindGlobalUi() {
 
     if (!apiUrl) {
       document.getElementById('api-url-details').open = true;
-      showAuthError('Vui lòng nhập URL Web App Google Apps Script trước khi đăng nhập (hoặc chọn Xem thử giao diện).');
+      showAuthError('Vui lòng nhập URL Web App Google Apps Script trước khi đăng nhập.');
       return;
     }
 
     const btn = document.getElementById('login-submit-btn');
     btn.disabled = true;
+    btn.classList.add('is-racing');
+    const startedAt = Date.now();
     try {
       saveApiUrl(apiUrl);
       const res = await apiLogin(username, password);
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 1050) {
+        await new Promise((r) => setTimeout(r, 1050 - elapsed));
+      }
       state.demoMode = false;
       saveSession(res.token, res.user);
       await enterAppAndLoadData();
@@ -624,16 +629,9 @@ function bindGlobalUi() {
     } catch (err) {
       showAuthError(err.message || 'Đăng nhập thất bại.');
     } finally {
+      btn.classList.remove('is-racing');
       btn.disabled = false;
     }
-  });
-
-  document.getElementById('demo-mode-btn')?.addEventListener('click', async () => {
-    showAuthError('');
-    state.demoMode = true;
-    state.authenticated = true;
-    await enterAppAndLoadData();
-    notify('Đang mở chế độ xem thử với dữ liệu mô phỏng (không kết nối dữ liệu thật).', 'warn');
   });
 }
 

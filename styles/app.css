@@ -295,16 +295,243 @@ textarea {
   mask-image: radial-gradient(circle at 50% 45%, #000 15%, transparent 78%);
 }
 
-.auth-card {
+.auth-stage {
   position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  max-width: 1180px;
+  padding: 20px 10px;
+  z-index: 2;
+}
+
+.auth-guardian {
+  position: relative;
+  flex: 0 0 auto;
+  pointer-events: none;
+  user-select: none;
+  display: grid;
+  align-items: end;
+}
+
+.auth-guardian .guardian-img {
+  grid-area: 1 / 1;
+  display: block;
+  width: auto;
+  object-fit: contain;
+  transition: opacity 0.4s var(--ease-out), filter 0.4s var(--ease-out);
+}
+
+/* Bumblebee bên trái — nấp sau bảng đăng nhập 1/3 cơ thể */
+.auth-guardian-bee {
+  z-index: 1;
+  height: clamp(320px, 60vh, 500px);
+  margin-right: clamp(-118px, -9vw, -88px);
+}
+
+.auth-guardian-bee .guardian-img {
+  height: clamp(320px, 60vh, 500px);
+}
+
+/* Optimus Prime bên phải — cầm súng kề vai sát bảng đăng nhập */
+.auth-guardian-optimus {
+  z-index: 7;
+  height: clamp(355px, 67vh, 560px);
+  margin-left: clamp(-46px, -3.2vw, -24px);
+}
+
+.auth-guardian-optimus .guardian-img {
+  height: clamp(355px, 67vh, 560px);
+}
+
+/* Đồng bộ cặp nhân vật theo chế độ Tối / Sáng */
+:root .guardian-img.is-dark,
+[data-theme='dark'] .guardian-img.is-dark {
+  opacity: 1;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 22px rgba(239, 68, 68, 0.25));
+}
+
+:root .guardian-img.is-light,
+[data-theme='dark'] .guardian-img.is-light {
+  opacity: 0;
+}
+
+[data-theme='light'] .guardian-img.is-dark {
+  opacity: 0;
+}
+
+[data-theme='light'] .guardian-img.is-light {
+  opacity: 1;
+  filter: drop-shadow(0 16px 26px rgba(15, 45, 82, 0.28)) drop-shadow(0 0 18px rgba(56, 189, 248, 0.34));
+}
+
+/* Khung viền kép tia sáng neon Xanh & Đỏ chạy ngược góc nhau theo chiều kim đồng hồ */
+.auth-card-frame {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 auto;
   width: 100%;
   max-width: 430px;
+  padding: 3.5px;
+  border-radius: calc(var(--radius-lg) + 3px);
+  overflow: hidden;
+  align-self: center;
+  box-shadow:
+    0 0 26px rgba(59, 130, 246, 0.32),
+    0 0 26px rgba(239, 68, 68, 0.28),
+    0 22px 54px rgba(0, 0, 0, 0.45);
+}
+
+.auth-card-frame::before {
+  content: '';
+  position: absolute;
+  width: 185%;
+  height: 185%;
+  left: -42.5%;
+  top: -42.5%;
+  background: conic-gradient(
+    from 45deg,
+    transparent 0deg,
+    rgba(37, 99, 235, 0.15) 6deg,
+    #2563eb 18deg,
+    #38bdf8 34deg,
+    #e0f7ff 42deg,
+    transparent 52deg,
+    transparent 180deg,
+    rgba(220, 38, 38, 0.15) 186deg,
+    #dc2626 198deg,
+    #ef4444 214deg,
+    #ffe4e6 222deg,
+    transparent 232deg,
+    transparent 360deg
+  );
+  animation: authNeonClockwise 3.4s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes authNeonClockwise {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.auth-card {
+  position: relative;
+  z-index: 2;
+  width: 100%;
   border-radius: var(--radius-lg);
   padding: 30px 28px 24px;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  box-shadow: var(--glass-shadow), var(--glass-glow);
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Nút đăng nhập với hiệu ứng siêu xe thể thao chạy từ trái qua phải */
+.login-submit-btn {
+  position: relative;
+  overflow: hidden;
+  min-height: 44px;
+  padding: 10px 16px;
+}
+
+.login-btn-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: opacity 0.18s ease;
+}
+
+.login-race-track {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, rgba(2, 6, 23, 0.86) 0%, rgba(15, 23, 42, 0.94) 50%, rgba(2, 6, 23, 0.86) 100%);
+  transition: opacity 0.2s ease;
+}
+
+.race-lane-dashes {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  height: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.55) 0 18px,
+    transparent 18px 34px
+  );
+  animation: raceRoadMove 0.4s linear infinite;
+}
+
+@keyframes raceRoadMove {
+  from { background-position-x: 0; }
+  to { background-position-x: -34px; }
+}
+
+.supercar-runner {
+  position: absolute;
+  left: 0;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  transform: translateX(-110px);
+}
+
+.supercar-svg {
+  width: 78px;
+  height: 27px;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.85)) drop-shadow(0 0 6px rgba(239, 68, 68, 0.5));
+}
+
+.nitro-trail {
+  width: 34px;
+  height: 4px;
+  margin-right: -8px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0) 0%, rgba(56, 189, 248, 0.92) 55%, #ff2d55 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+}
+
+.login-submit-btn.is-racing .login-btn-label {
+  opacity: 0;
+}
+
+.login-submit-btn.is-racing .login-race-track {
+  opacity: 1;
+}
+
+.login-submit-btn.is-racing .supercar-runner {
+  animation: supercarSprint 1.05s cubic-bezier(0.35, 0.08, 0.25, 0.95) infinite;
+}
+
+@keyframes supercarSprint {
+  0% { transform: translateX(-115px); }
+  100% { transform: translateX(420px); }
+}
+
+@media (max-width: 980px) {
+  .auth-guardian-bee {
+    height: 310px;
+    margin-right: -96px;
+  }
+  .auth-guardian-bee .guardian-img { height: 310px; }
+  .auth-guardian-optimus {
+    height: 340px;
+    margin-left: -34px;
+  }
+  .auth-guardian-optimus .guardian-img { height: 340px; }
+}
+
+@media (max-width: 720px) {
+  .auth-guardian {
+    display: none;
+  }
 }
 
 .auth-brand {

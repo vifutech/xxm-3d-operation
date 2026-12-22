@@ -32,69 +32,114 @@
   <!-- ===================================================================== -->
   <div id="auth-gate" class="auth-gate">
     <div class="auth-backdrop-grid"></div>
-    <div class="auth-card glass-strong">
-      <div class="auth-brand">
-        <div class="vicem-logo-wrap" data-vicem-logo="lg">
-          <img
-            class="vicem-logo-img is-lg"
-            src="./assets/vicem-logo.svg"
-            alt="VICEM Logo"
-            data-fallback-src="./assets/vicem-logo.png"
-          />
-          <span class="vicem-logo-fallback is-lg hidden">VICEM</span>
-        </div>
-        <h1>XXM 3D OPERATION</h1>
-        <p>Quản lý điều hành — Xác thực trước khi truy cập</p>
+    <div class="auth-stage">
+      <!-- Left Guardian: Bumblebee (nấp sau bảng đăng nhập 1/3 cơ thể) -->
+      <div class="auth-guardian auth-guardian-bee" aria-hidden="true">
+        <img class="guardian-img is-dark" src="./assets/auth/bee-dark.png" alt="Bumblebee Dark" />
+        <img class="guardian-img is-light" src="./assets/auth/bee-light.png" alt="Bumblebee Light" />
       </div>
 
-      <div id="auth-logo-hint" class="auth-logo-hint hidden">
-        Chưa tìm thấy file logo gốc. Đặt <code>assets/vicem-logo.svg</code> (hoặc <code>.png</code>) để hiển thị logo VICEM chính thức.
-      </div>
-
-      <form id="login-form" class="auth-form" autocomplete="off">
-        <div class="field">
-          <label for="login-username">Tài khoản</label>
-          <input id="login-username" class="input" type="text" placeholder="Ví dụ: doccong" required />
-        </div>
-        <div class="field">
-          <label for="login-password">Mật khẩu / PIN</label>
-          <input id="login-password" class="input" type="password" placeholder="Nhập mật khẩu hoặc PIN nội bộ" required />
-        </div>
-
-        <details id="api-url-details" class="auth-details">
-          <summary>Cấu hình URL Backend Google Apps Script</summary>
-          <div class="field">
-            <label for="login-api-url">Web App URL (lưu cục bộ trên trình duyệt này)</label>
-            <input
-              id="login-api-url"
-              class="input"
-              type="url"
-              placeholder="https://script.google.com/macros/s/.../exec"
-            />
+      <!-- Center Login Card with Dual Clockwise Blue/Red Neon Border -->
+      <div class="auth-card-frame">
+        <div class="auth-card glass-strong">
+          <div class="auth-brand">
+            <div class="vicem-logo-wrap" data-vicem-logo="lg">
+              <img
+                class="vicem-logo-img is-lg"
+                src="./assets/vicem-logo.svg"
+                alt="VICEM Logo"
+                data-fallback-src="./assets/vicem-logo.png"
+              />
+              <span class="vicem-logo-fallback is-lg hidden">VICEM</span>
+            </div>
+            <h1>XXM 3D OPERATION</h1>
+            <p>Quản lý điều hành — Xác thực trước khi truy cập</p>
           </div>
-        </details>
 
-        <div id="auth-error" class="auth-error hidden"></div>
+          <div id="auth-logo-hint" class="auth-logo-hint hidden">
+            Chưa tìm thấy file logo gốc. Đặt <code>assets/vicem-logo.svg</code> (hoặc <code>.png</code>) để hiển thị logo VICEM chính thức.
+          </div>
 
-        <button id="login-submit-btn" type="submit" class="btn btn-primary">
-          <i data-lucide="key-round"></i>
-          <span>Đăng nhập hệ thống</span>
-        </button>
-      </form>
+          <form id="login-form" class="auth-form" autocomplete="off">
+            <div class="field">
+              <label for="login-username">Tài khoản</label>
+              <input id="login-username" class="input" type="text" placeholder="Ví dụ: doccong" required />
+            </div>
+            <div class="field">
+              <label for="login-password">Mật khẩu / PIN</label>
+              <input id="login-password" class="input" type="password" placeholder="Nhập mật khẩu hoặc PIN nội bộ" required />
+            </div>
 
-      <div class="auth-divider">hoặc</div>
+            <details id="api-url-details" class="auth-details">
+              <summary>Cấu hình URL Backend Google Apps Script</summary>
+              <div class="field">
+                <label for="login-api-url">Web App URL (lưu cục bộ trên trình duyệt này)</label>
+                <input
+                  id="login-api-url"
+                  class="input"
+                  type="url"
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                />
+              </div>
+            </details>
 
-      <button id="demo-mode-btn" type="button" class="btn">
-        <i data-lucide="play-circle" class="ic-cyan"></i>
-        <span>Xem thử giao diện (Dữ liệu mô phỏng)</span>
-      </button>
+            <div id="auth-error" class="auth-error hidden"></div>
 
-      <div class="auth-foot">
-        <span>Sản phẩm nội bộ VICEM</span>
-        <button id="auth-theme-btn" type="button" class="btn btn-sm btn-ghost">
-          <i data-lucide="sun-moon" class="ic-yellow"></i>
-          <span>Sáng / Tối</span>
-        </button>
+            <button id="login-submit-btn" type="submit" class="btn btn-primary login-submit-btn">
+              <span class="login-btn-label">
+                <i data-lucide="key-round"></i>
+                <span>Đăng nhập hệ thống</span>
+              </span>
+              <span class="login-race-track" aria-hidden="true">
+                <span class="race-lane-dashes"></span>
+                <span class="supercar-runner">
+                  <span class="nitro-trail"></span>
+                  <svg class="supercar-svg" viewBox="0 0 88 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                      <linearGradient id="scBody" x1="0" y1="0" x2="88" y2="18" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#0f172a"/>
+                        <stop offset="48%" stop-color="#2563eb"/>
+                        <stop offset="100%" stop-color="#ef4444"/>
+                      </linearGradient>
+                    </defs>
+                    <!-- Rear spoiler -->
+                    <path d="M5 12L10 9H15L12 14H5V12Z" fill="#ef4444"/>
+                    <!-- Low-slung supercar body -->
+                    <path d="M8 20L10 14L24 12L37 6C42 4.5 52 4.5 59 7L69 12L80 14.5C83 15.2 85 17 85 19.5V21H8V20Z" fill="url(#scBody)" stroke="#e0f2fe" stroke-width="1"/>
+                    <!-- Cockpit glass -->
+                    <path d="M35 12L42 7.5C46 6.2 52 6.4 56 8.2L62 12H35Z" fill="#0ea5e9" fill-opacity="0.88"/>
+                    <!-- Tail light glow -->
+                    <rect x="7" y="15.5" width="4" height="2.4" rx="1" fill="#ff2d55"/>
+                    <!-- Headlight beam -->
+                    <path d="M81 16.5L88 14V20L81 18.5Z" fill="#fffbeb" fill-opacity="0.92"/>
+                    <!-- Side intake accent -->
+                    <path d="M32 15.5L47 15.5L44 18.5H30L32 15.5Z" fill="#020617" fill-opacity="0.65"/>
+                    <!-- Rear wheel -->
+                    <circle cx="23" cy="21.5" r="5.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
+                    <circle cx="23" cy="21.5" r="2.2" fill="#38bdf8"/>
+                    <!-- Front wheel -->
+                    <circle cx="67" cy="21.5" r="5.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
+                    <circle cx="67" cy="21.5" r="2.2" fill="#ef4444"/>
+                  </svg>
+                </span>
+              </span>
+            </button>
+          </form>
+
+          <div class="auth-foot">
+            <span>Sản phẩm nội bộ VICEM</span>
+            <button id="auth-theme-btn" type="button" class="btn btn-sm btn-ghost">
+              <i data-lucide="sun-moon" class="ic-yellow"></i>
+              <span>Sáng / Tối</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Guardian: Optimus Prime (cầm súng kề vai sát bảng đăng nhập) -->
+      <div class="auth-guardian auth-guardian-optimus" aria-hidden="true">
+        <img class="guardian-img is-dark" src="./assets/auth/optimus-dark.png" alt="Optimus Prime Dark" />
+        <img class="guardian-img is-light" src="./assets/auth/optimus-light.png" alt="Optimus Prime Light" />
       </div>
     </div>
   </div>
@@ -127,7 +172,6 @@
           <strong id="header-shift-name">Ca --</strong>
           <span id="header-shift-clock">--:--</span>
         </button>
-        <span id="demo-badge" class="demo-chip hidden">Chế độ mô phỏng</span>
       </div>
 
       <nav class="header-actions">
