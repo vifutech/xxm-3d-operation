@@ -1221,15 +1221,19 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     q["clinkerDetail"] = f"HT1: {clk_ht1} • Bán: {clk_ban}"
     q["xeChoTroBay"] = tb_wait
     q["troBayByNpp"] = tb_by_npp
-    q["troBayDetail"] = " • ".join(f"{x['name']}: {x['count']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
+    q["troBayDetail"] = " • ".join(f"{x['name']}: {x['canLan1']}/{x['daXepLuot']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
     err_note = f" (lỗi {detail_errors} NPP)" if detail_errors else ""
     portal_info["status"] = "ok"
     portal_info["note"] = f"Đọc {len(rows)} dòng • Tro bay {tb_wait} xe{err_note}"
     return portal_info, q
 
 
-def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Đọc xe chờ nhận Xi măng từ QLGH (Bãi xuất hàng 3D)."""
+def collect_qlgh_telemetry(
+    port: int = 9223,
+    config: Optional[Dict[str, Any]] = None,
+    force_reload: bool = False,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Đọc xe chờ nhận Xi măng từ QLGH (Bãi xuất hàng 3D) — fast-path 1 WebSocket nếu tab đang mở."""
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["qlgh"]}
     q: Dict[str, Any] = {
         "xeChoXiMang": None,
@@ -1241,13 +1245,17 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         "xiMangChoTB": "",
     }
 
-    ws = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
+    max_age_sec = 10 if force_reload else 55
+    ws = get_tab_ws("qlgh.vicemhatien.com.vn", port)
+    if not ws:
+        ws = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
     if not ws:
         portal_info["status"] = "tab_closed"
         portal_info["note"] = "Không khởi tạo được tab ngầm QLGH"
         return portal_info, q
 
-    trigger_js = r"""(() => {
+    trigger_js = (
+        r"""((maxAgeSec) => {
       const href = location.href || '';
       if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
         return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
@@ -1260,14 +1268,13 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         || Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
       const tagEl = document.querySelector('[data-id="tag"]');
       const oldStamp = (tagEl && tagEl.innerText ? tagEl.innerText : '').trim();
-      // QLGH tự làm mới mỗi 45s; nếu dữ liệu vừa tải <= 25s thì đọc luôn để tăng tốc
       const tm = oldStamp.match(/Tải lúc\s*(\d{2}):(\d{2}):(\d{2})/i);
       if (tm) {
         const now = new Date();
         const tagSec = parseInt(tm[1], 10) * 3600 + parseInt(tm[2], 10) * 60 + parseInt(tm[3], 10);
         const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
         const ageSec = (nowSec - tagSec + 86400) % 86400;
-        if (ageSec >= 0 && ageSec <= 25) {
+        if (ageSec >= 0 && ageSec <= maxAgeSec) {
           return JSON.stringify({ status: 'ready', oldStamp });
         }
       }
@@ -1276,7 +1283,10 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         return JSON.stringify({ status: 'reloading', oldStamp });
       }
       return JSON.stringify({ status: 'ready', oldStamp });
-    })()"""
+    })("""
+        + str(int(max_age_sec))
+        + ")"
+    )
 
     read_js = r"""(() => {
       const href = location.href || '';
@@ -1334,73 +1344,81 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
       });
     })()"""
 
-    c = None
-    try:
-        c = CDPClient(ws, timeout=20)
-        raw0 = c.eval_js(trigger_js)
-        res0 = json.loads(raw0) if raw0 else {}
-        st0 = res0.get("status", "error")
-        if st0 in ("login_required", "wrong_page"):
-            portal_info["status"] = st0
-            portal_info["note"] = res0.get("note", "")
-            return portal_info, q
-        if st0 == "reloading":
-            old_stamp = str(res0.get("oldStamp") or "").strip()
-            for i in range(16):  # tối đa ~4.8s chờ mốc "Tải lúc ..." đổi sang bản mới
-                time.sleep(0.3)
-                try:
-                    cur_stamp = str(c.eval_js("(document.querySelector('[data-id=\"tag\"]')?.innerText || '').trim()") or "").strip()
-                except Exception:
-                    cur_stamp = ""
-                if old_stamp:
-                    if cur_stamp and cur_stamp != old_stamp:
+    def _try_read(tab_ws: str) -> Tuple[str, Dict[str, Any]]:
+        c = None
+        try:
+            c = CDPClient(tab_ws, timeout=15)
+            raw0 = c.eval_js(trigger_js)
+            res0 = json.loads(raw0) if raw0 else {}
+            st0 = res0.get("status", "error")
+            if st0 in ("login_required", "wrong_page"):
+                return st0, res0
+            if st0 == "reloading":
+                old_stamp = str(res0.get("oldStamp") or "").strip()
+                for i in range(16):  # tối đa ~4.8s chờ mốc "Tải lúc ..." đổi sang bản mới
+                    time.sleep(0.3)
+                    try:
+                        cur_stamp = str(c.eval_js("(document.querySelector('[data-id=\"tag\"]')?.innerText || '').trim()") or "").strip()
+                    except Exception:
+                        cur_stamp = ""
+                    if old_stamp:
+                        if cur_stamp and cur_stamp != old_stamp:
+                            break
+                    elif i >= 4 and cur_stamp:
                         break
-                elif i >= 4 and cur_stamp:
-                    break
+            raw = c.eval_js(read_js)
+            res = json.loads(raw) if raw else {}
+            return str(res.get("status") or "error"), res
+        except Exception as exc:
+            return "error", {"note": str(exc)[:180]}
+        finally:
+            if c:
+                c.close()
 
-        raw = c.eval_js(read_js)
-        res = json.loads(raw) if raw else {}
-        status = res.get("status", "error")
-        portal_info["status"] = status
-        portal_info["note"] = res.get("note", "")
-        if status == "ok":
-            q["xeChoXiMang"] = res.get("waiting")
-            q["xiMangTongNhaMay"] = res.get("totalPlant")
-            q["xiMangDangNhan"] = res.get("loading")
-            q["xiMangChoCanRa"] = res.get("waitOut")
-            q["xiMangCho180p"] = res.get("wait180")
-            q["xiMangChoTB"] = str(res.get("avgWait") or "")
-            parts = []
-            if res.get("bao") is not None:
-                parts.append(f"Bao {res['bao']}")
-            if res.get("xa") is not None:
-                parts.append(f"Xá {res['xa']}")
-            if res.get("waitTons"):
-                parts.append(str(res["waitTons"]))
-            q["xiMangDetail"] = " • ".join(parts)
-            portal_info["note"] = str(res.get("stamp") or "Đã đọc bãi xuất hàng 3D")
-    except Exception as exc:
-        portal_info["status"] = "error"
-        portal_info["note"] = str(exc)[:180]
-    finally:
-        if c:
-            c.close()
+    status, res = _try_read(ws)
+    if status in ("login_required", "wrong_page"):
+        ws2 = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
+        if ws2:
+            status, res = _try_read(ws2)
+
+    portal_info["status"] = status
+    portal_info["note"] = res.get("note", "")
+    if status == "ok":
+        q["xeChoXiMang"] = res.get("waiting")
+        q["xiMangTongNhaMay"] = res.get("totalPlant")
+        q["xiMangDangNhan"] = res.get("loading")
+        q["xiMangChoCanRa"] = res.get("waitOut")
+        q["xiMangCho180p"] = res.get("wait180")
+        q["xiMangChoTB"] = str(res.get("avgWait") or "")
+        parts = []
+        if res.get("bao") is not None:
+            parts.append(f"Bao {res['bao']}")
+        if res.get("xa") is not None:
+            parts.append(f"Xá {res['xa']}")
+        if res.get("waitTons"):
+            parts.append(str(res["waitTons"]))
+        q["xiMangDetail"] = " • ".join(parts)
+        portal_info["note"] = str(res.get("stamp") or "Đã đọc bãi xuất hàng 3D")
 
     return portal_info, q
 
 
-def collect_all_telemetry(config: Dict[str, Any], queues_only: bool = False) -> Dict[str, Any]:
+def collect_all_telemetry(
+    config: Dict[str, Any],
+    queues_only: bool = False,
+    force_reload: bool = False,
+) -> Dict[str, Any]:
     port = int(config.get("telemetry_cdp_port", 9223))
     fb_port = int(config.get("fallback_cdp_port", 0) or 0)
 
-    # Chạy SONG SONG BCSX (ổ Z:) + NMBP (9223) + QLGH (9223) để tối đa tốc độ nạp thực tế
+    # Chạy SONG SONG BCSX (ổ Z:) + NMBP (HTTP API) + QLGH (9223) để tối đa tốc độ nạp thực tế
     bcsx_info: Dict[str, Any] = {"status": "skipped", "note": "", "url": ""}
     inv: Dict[str, Any] = {}
     report_date = ""
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         fut_bcsx = None if queues_only else pool.submit(collect_bcsx_inventory, config)
         fut_nmbp = pool.submit(collect_nmbp_telemetry, port, config)
-        fut_qlgh = pool.submit(collect_qlgh_telemetry, port, config)
+        fut_qlgh = pool.submit(collect_qlgh_telemetry, port, config, force_reload)
 
         if fut_bcsx is not None:
             bcsx_info, inv, report_date = fut_bcsx.result()
@@ -1417,7 +1435,7 @@ def collect_all_telemetry(config: Dict[str, Any], queues_only: bool = False) -> 
                     nmbp_info, q_nmbp = fb_info, fb_q
                     nmbp_info["note"] = f"{nmbp_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
             if qlgh_info.get("status") != "ok":
-                fb_info, fb_q = collect_qlgh_telemetry(fb_port, fb_cfg)
+                fb_info, fb_q = collect_qlgh_telemetry(fb_port, fb_cfg, force_reload)
                 if fb_info.get("status") == "ok":
                     qlgh_info, q_qlgh = fb_info, fb_q
                     qlgh_info["note"] = f"{qlgh_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
@@ -1797,6 +1815,8 @@ def run_sync_cycle(
     queues_only: bool = False,
     skip_telemetry: bool = False,
     async_sheets_push: bool = False,
+    push_sheets: bool = True,
+    force_reload: bool = False,
 ) -> Dict[str, Any]:
     with _sync_lock:
         url = str(config.get("apps_script_url", "")).strip()
@@ -1814,7 +1834,7 @@ def run_sync_cycle(
 
         telemetry: Optional[Dict[str, Any]] = None
         if (not skip_telemetry) and config.get("telemetry_enabled", True):
-            telemetry = collect_all_telemetry(config, queues_only=queues_only)
+            telemetry = collect_all_telemetry(config, queues_only=queues_only, force_reload=force_reload)
 
         if dry_run:
             log("[DRY-RUN] Không gửi dữ liệu lên Apps Script.")
@@ -1897,10 +1917,11 @@ def run_sync_cycle(
                 except Exception as exc:
                     log(f"Lỗi đẩy Telemetry -> Apps Script: {exc}")
 
-            if async_sheets_push:
-                threading.Thread(target=_push_sheets, args=(json.loads(json.dumps(telemetry)),), daemon=True, name="PushTelemetrySheets").start()
-            else:
-                _push_sheets(telemetry)
+            if push_sheets:
+                if async_sheets_push:
+                    threading.Thread(target=_push_sheets, args=(json.loads(json.dumps(telemetry)),), daemon=True, name="PushTelemetrySheets").start()
+                else:
+                    _push_sheets(telemetry)
 
         save_json(state_path, state)
         return {"ok": True, "outlook_new_count": len(new_mails), "telemetry": telemetry}
@@ -2000,6 +2021,8 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             if self.path.startswith("/api/refresh-telemetry"):
                 try:
                     mode = str(payload.get("mode") or "all").lower()
+                    push_sheets = bool(payload.get("pushSheets", False))
+                    force_reload = bool(payload.get("forceReload", False))
                     res = run_sync_cycle(
                         config,
                         state_path,
@@ -2007,6 +2030,8 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                         skip_outlook=True,
                         queues_only=(mode == "queues"),
                         async_sheets_push=True,
+                        push_sheets=push_sheets,
+                        force_reload=force_reload,
                     )
                     self._send_json(200, {"ok": True, "telemetry": res.get("telemetry")})
                 except Exception as exc:
@@ -2058,7 +2083,13 @@ def main() -> int:
 
         def _periodic_loop() -> None:
             mail_sec = mail_mins * 60
-            log(f"Luồng đồng bộ nền đã bật: Mail BQD mỗi {mail_mins} phút (Tồn kho BCSX & Xe chờ nạp thời gian thực khi mở app / bấm Làm mới).")
+            log(f"Luồng đồng bộ nền đã bật: Mail BQD mỗi {mail_mins} phút (Tồn kho BCSX & Xe chờ nạp tức thì khi mở app, KHÔNG tự ghi Google Sheets).")
+            # Làm nóng cục bộ (tab QLGH, cookie NMBP, cache BCSX) — 0 lượt ghi Google Sheets
+            time.sleep(1.0)
+            try:
+                run_sync_cycle(config, args.state, dry_run=False, skip_outlook=True, push_sheets=False)
+            except Exception as exc:
+                log(f"Lỗi làm nóng cục bộ: {exc}")
             while True:
                 time.sleep(mail_sec)
                 try:

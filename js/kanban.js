@@ -594,7 +594,8 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
     renderKanbanBoard(notify);
   });
 
-  document.getElementById('task-due-trigger')?.addEventListener('click', () => {
+  document.getElementById('task-due-trigger')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
     const pop = document.getElementById('task-calendar-pop');
     if (!pop) return;
     const isHidden = pop.classList.contains('hidden');
@@ -602,6 +603,7 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
       renderDatePicker();
       pop.classList.remove('hidden');
       positionDatePickerPopover();
+      requestAnimationFrame(positionDatePickerPopover);
     } else {
       pop.classList.add('hidden');
     }
@@ -617,7 +619,7 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
   document.addEventListener('click', (ev) => {
     const pop = document.getElementById('task-calendar-pop');
     if (!pop || pop.classList.contains('hidden')) return;
-    if (!ev.target.closest('.datepicker-wrap')) {
+    if (!ev.target.closest('.datepicker-wrap') && !ev.target.closest('#task-calendar-pop')) {
       pop.classList.add('hidden');
     }
   });

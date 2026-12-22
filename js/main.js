@@ -13,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261222h';
+} from './api.js?v=20261222i';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -33,7 +33,7 @@ import {
   initVicemLogos,
   isTaskOverdue,
   refreshIcons
-} from './config.js';
+} from './config.js?v=20261222i';
 import {
   initKanbanBindings,
   moveTaskWithSync,
@@ -41,7 +41,7 @@ import {
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js';
+} from './kanban.js?v=20261222i';
 import { VicemScene3D } from './scene3d.js';
 import {
   clearSession,
@@ -109,12 +109,14 @@ function openOverlay(id, closeOthers = false) {
 
 function closeOverlay(id) {
   document.getElementById(id)?.classList.add('hidden');
+  if (id === 'task-modal') document.getElementById('task-calendar-pop')?.classList.add('hidden');
   if (id === 'node-drawer') state.selectedNodeId = null;
   updateBackdrop();
 }
 
 function closeAllOverlays() {
   OVERLAY_IDS.forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+  document.getElementById('task-calendar-pop')?.classList.add('hidden');
   state.selectedNodeId = null;
   updateBackdrop();
 }
@@ -196,7 +198,7 @@ function renderShiftAndCoreHud() {
           <strong style="font-size:0.84rem">Xe chờ (NMBP &amp; QLGH)</strong>
           <span class="status-pill ${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'status-fresh' : 'status-unknown'}">${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'Đã kết nối' : 'Kiểm tra cổng'}</span>
         </div>
-        <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${Array.isArray(q.troBayByNpp) && q.troBayByNpp.length ? `(${q.troBayByNpp.map((n) => `${escapeHtml(n.name)}: ${fmtInt(n.count)}`).join(' • ')})` : (q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : '')}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${Array.isArray(q.troBayByNpp) && q.troBayByNpp.length ? `(${q.troBayByNpp.map((n) => `${escapeHtml(n.name)}: ${fmtInt(n.canLan1 || 0)}/${fmtInt(n.daXepLuot || 0)}`).join(' • ')})` : (q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : '')}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtInt(q.xeChoClinker)}</strong> xe ${q.clinkerDetail ? `(${escapeHtml(q.clinkerDetail)})` : ''}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe ${q.xiMangDetail ? `(${escapeHtml(q.xiMangDetail)})` : ''}</div>
       </div>
@@ -253,11 +255,10 @@ function renderTelemetryPanel() {
   const troBayNpp = Array.isArray(q.troBayByNpp) ? q.troBayByNpp : [];
   const troBaySubHtml = troBayNpp.length > 0
     ? `<div class="tele-npp-list">${troBayNpp.map((npp) => {
-        const parts = [];
-        if (Number(npp.canLan1) > 0) parts.push(`Cân lần 1: ${fmtInt(npp.canLan1)}`);
-        if (Number(npp.daXepLuot) > 0) parts.push(`Đã xếp lượt: ${fmtInt(npp.daXepLuot)}`);
-        const tip = parts.join(' • ') || 'Đang chờ';
-        return `<div class="tele-npp-chip" title="${escapeHtml(tip)}"><span class="tele-npp-name">${escapeHtml(npp.name)}</span><strong class="tele-npp-cnt">${fmtInt(npp.count)}</strong></div>`;
+        const c1 = Number(npp.canLan1) || 0;
+        const dxl = Number(npp.daXepLuot) || 0;
+        const tip = `${npp.name}: ${fmtInt(c1)} xe cân lần 1 / ${fmtInt(dxl)} xe đã xếp lượt (tổng ${fmtInt(npp.count)} xe)`;
+        return `<div class="tele-npp-chip" title="${escapeHtml(tip)}"><span class="tele-npp-name">${escapeHtml(npp.name)}</span><strong class="tele-npp-cnt">${fmtInt(c1)}/${fmtInt(dxl)}</strong></div>`;
       }).join('')}</div>`
     : `<span class="tele-q-sub">${escapeHtml(q.troBayDetail || 'Không có xe chờ')}</span>`;
 
@@ -522,7 +523,7 @@ async function handleRefreshTelemetry(btnEl = null) {
   if (btnEl) btnEl.disabled = true;
   refreshIconBtn?.classList.add('is-spinning');
   try {
-    const res = await localBridgeRefreshTelemetry();
+    const res = await localBridgeRefreshTelemetry({ mode: 'all', pushSheets: true, forceReload: true });
     if (res && res.telemetry) {
       state.telemetry = res.telemetry;
       renderTelemetryPanel();
@@ -866,16 +867,29 @@ function syncSceneSidebarOffset() {
 }
 
 let bootQueueRefreshInFlight = false;
+let bootLiveTelemetryReady = false;
 
 async function refreshLiveQueuesOnBoot() {
   if (bootQueueRefreshInFlight) return;
   bootQueueRefreshInFlight = true;
   const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
   try {
+    // 1. Hiện tức thì bản cục bộ mới nhất từ cầu nối (~20ms)
+    const h = await localBridgeHealth().catch(() => null);
+    if (h && h.lastTelemetry) {
+      state.telemetry = h.lastTelemetry;
+      bootLiveTelemetryReady = true;
+      renderTelemetryPanel();
+      renderShiftAndCoreHud();
+    }
+    if (!h || !h.ok) return;
+
+    // 2. Nạp số liệu sống mới nhất (0 lượt ghi Google Sheets!)
     refreshIconBtn?.classList.add('is-spinning');
-    const res = await localBridgeRefreshTelemetry({ mode: 'all' });
+    const res = await localBridgeRefreshTelemetry({ mode: 'all', pushSheets: false, forceReload: false });
     if (res && res.telemetry) {
       state.telemetry = res.telemetry;
+      bootLiveTelemetryReady = true;
       renderTelemetryPanel();
       renderShiftAndCoreHud();
     }
@@ -895,11 +909,19 @@ async function enterAppAndLoadData() {
   requestAnimationFrame(syncSceneSidebarOffset);
   refreshIcons();
 
+  // Chạy SONG SONG ngay lập tức với apiBootstrap() để bảng Quản lý tồn hiển thị tức thì (< 1s)
+  bootLiveTelemetryReady = false;
+  refreshLiveQueuesOnBoot();
+
   const data = await apiBootstrap();
   state.nodes = Array.isArray(data.nodes) ? data.nodes : [];
   state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
   if (Array.isArray(data.zFiles) && data.zFiles.length > 0) state.zFiles = data.zFiles;
-  if (data.telemetry) state.telemetry = data.telemetry;
+  if (data.telemetry && !bootLiveTelemetryReady) {
+    const curMs = state.telemetry?.syncedAt ? Date.parse(state.telemetry.syncedAt) : 0;
+    const sheetMs = data.telemetry?.syncedAt ? Date.parse(data.telemetry.syncedAt) : 0;
+    if (!state.telemetry?.syncedAt || sheetMs > curMs) state.telemetry = data.telemetry;
+  }
   state.kpiItems = Array.isArray(data.kpiItems) ? data.kpiItems : [];
   if (Array.isArray(data.skills) && data.skills.length > 0) saveAiSkills(data.skills);
   if (Array.isArray(data.chatSessions) && data.chatSessions.length > 0) saveChatSessions(data.chatSessions);
@@ -912,9 +934,6 @@ async function enterAppAndLoadData() {
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(renderShiftAndCoreHud, 15000);
-
-  // Tự lấy số liệu xe chờ giao nhận mới nhất ngay khi khởi chạy lại app (không chặn cảnh 3D)
-  refreshLiveQueuesOnBoot();
 }
 
 function showAuthError(msg) {

@@ -2013,7 +2013,7 @@ textarea {
 .datepicker-popover {
   position: fixed;
   width: 268px;
-  z-index: 220;
+  z-index: 260;
   padding: 11px;
   border-radius: var(--radius-md);
   border: 1px solid var(--glass-border-strong);
@@ -2308,8 +2308,8 @@ textarea {
   top: 88px;
   left: 14px;
   z-index: 26;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;

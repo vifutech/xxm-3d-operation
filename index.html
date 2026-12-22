@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261222h" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261222h" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261222i" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261222i" />
 
   <script type="importmap">
     {
@@ -303,7 +303,7 @@
     <aside id="left-sidebar" class="left-sidebar glass-panel" aria-label="Tổng quan công việc">
       <div class="sidebar-head">
         <span class="sidebar-title">
-          <i data-lucide="activity" class="ic-blue"></i>
+          <i data-lucide="clipboard-list" class="ic-blue"></i>
           <span>Tổng quan công việc</span>
         </span>
         <div style="display:flex;gap:4px">
@@ -322,7 +322,7 @@
     </aside>
 
     <button id="sidebar-expand-btn" type="button" class="sidebar-expand-btn glass-panel hidden" title="Mở thanh tổng quan">
-      <i data-lucide="panel-left-open" class="ic-blue"></i>
+      <i data-lucide="clipboard-list" class="ic-blue"></i>
     </button>
 
     <!-- Right Inventory Panel (Quản lý tồn) -->
@@ -655,7 +655,6 @@
                 <span id="task-due-display">Chọn ngày &amp; giờ...</span>
                 <i data-lucide="calendar-days" class="ic-blue"></i>
               </button>
-              <div id="task-calendar-pop" class="datepicker-popover hidden"></div>
             </div>
           </div>
         </div>
@@ -1002,9 +1001,12 @@
     </div>
   </div>
 
+  <!-- Date/Time Floating Popover (đặt trực tiếp dưới body để không bị backdrop-filter của modal cắt/nhốt) -->
+  <div id="task-calendar-pop" class="datepicker-popover hidden"></div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261222h"></script>
+  <script type="module" src="./js/main.js?v=20261222i"></script>
 </body>
 </html>

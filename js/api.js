@@ -256,11 +256,13 @@ export async function localBridgeHealth() {
 
 export async function localBridgeRefreshTelemetry(options = {}) {
   const mode = options && options.mode === 'queues' ? 'queues' : 'all';
+  const pushSheets = Boolean(options && options.pushSheets);
+  const forceReload = Boolean(options && options.forceReload);
   const timeoutMs = mode === 'queues' ? 20000 : 30000;
   return fetchLocalBridge('/api/refresh-telemetry', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode })
+    body: JSON.stringify({ mode, pushSheets, forceReload })
   }, timeoutMs);
 }
 
