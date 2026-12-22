@@ -7,9 +7,11 @@ import {
   apiDeleteTask,
   apiLogin,
   apiLogout,
+  localBridgeGetCredentials,
   localBridgeHealth,
   localBridgeOpenPortal,
-  localBridgeRefreshTelemetry
+  localBridgeRefreshTelemetry,
+  localBridgeSaveCredentials
 } from './api.js';
 import {
   appendAssistantLog,
@@ -299,20 +301,25 @@ async function openPortalConnectModal() {
 
   let bridgeOnline = false;
   let openPortals = {};
+  let savedCreds = {};
   try {
-    const h = await localBridgeHealth();
+    const [h, cRes] = await Promise.all([
+      localBridgeHealth(),
+      localBridgeGetCredentials().catch(() => ({}))
+    ]);
     bridgeOnline = Boolean(h && h.ok);
     openPortals = (h && h.openPortals) || {};
+    savedCreds = (cRes && cRes.credentials) || {};
     if (banner) {
-      banner.className = `portal-bridge-banner ${h.cdpOnline ? 'is-online' : 'is-offline'}`;
-      banner.innerHTML = h.cdpOnline
-        ? `<span><strong>Cầu nối máy trạm đang bật</strong> (Cốc Cốc CDP cổng ${escapeHtml(h.cdpPort)})</span><span class="status-pill status-fresh">Sẵn sàng</span>`
-        : `<span>Đã nối bridge nhưng chưa thấy Cốc Cốc mở cổng debug (${escapeHtml(h.cdpPort)})</span><span class="status-pill status-stale">Cần mở Cốc Cốc</span>`;
+      banner.className = `portal-bridge-banner ${bridgeOnline ? 'is-online' : 'is-offline'}`;
+      banner.innerHTML = bridgeOnline
+        ? `<span><strong>Cầu nối máy trạm đang bật</strong> (${h.headless ? 'Trình duyệt ẩn' : 'CDP'} cổng ${escapeHtml(h.cdpPort)})</span><span class="status-pill status-fresh">Sẵn sàng</span>`
+        : `<span>Chưa kết nối được cầu nối cục bộ.</span><span class="status-pill status-stale">Chờ cầu nối</span>`;
     }
   } catch {
     if (banner) {
       banner.className = 'portal-bridge-banner is-offline';
-      banner.innerHTML = `<span>Không thấy cầu nối cục bộ (<code>127.0.0.1:8788</code>). Bạn vẫn xem được số mới nhất từ Google Sheets.</span><span class="status-pill status-unknown">Chế độ xem</span>`;
+      banner.innerHTML = `<span>Không thấy cầu nối cục bộ (<code>127.0.0.1:8788</code>). Để lưu tài khoản &amp; chạy ngầm, hãy mở từ máy trạm.</span><span class="status-pill status-unknown">Chế độ xem</span>`;
     }
   }
 
@@ -321,41 +328,37 @@ async function openPortalConnectModal() {
       const info = p[item.id] || {};
       const st = info.status || 'unknown';
       const pillCls = st === 'ok' ? 'status-fresh' : (st === 'unknown' ? 'status-unknown' : 'status-stale');
-      const tabNote = bridgeOnline ? (openPortals[item.id] ? ' • Đang mở tab' : ' • Chưa mở tab') : '';
+      const cred = savedCreds[item.id] || {};
+      const tabNote = bridgeOnline ? (openPortals[item.id] ? ' • Đang chạy ngầm' : ' • Sẽ tự mở ngầm') : '';
+      const passPh = cred.hasPassword ? '•••••••• (đã lưu, để trống nếu giữ nguyên)' : 'Nhập mật khẩu...';
       return `
-        <div class="portal-connect-row">
-          <div class="portal-connect-meta">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong>${escapeHtml(item.name)}</strong>
-              <span class="status-pill ${pillCls}">${portalStatusLabel(st)}</span>
+        <div class="portal-connect-row" data-portal-row="${escapeHtml(item.id)}">
+          <div class="portal-connect-top">
+            <div class="portal-connect-meta">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>${escapeHtml(item.name)}</strong>
+                <span class="status-pill ${pillCls}">${portalStatusLabel(st)}</span>
+                ${cred.hasPassword ? `<span class="tag" style="color:#4ade80;border-color:rgba(34,197,94,0.4)">Đã lưu TK</span>` : ''}
+              </div>
+              <span>${escapeHtml(item.desc)}${escapeHtml(tabNote)}</span>
+              ${info.note ? `<span style="color:var(--text-muted)">${escapeHtml(info.note)}</span>` : ''}
             </div>
-            <span>${escapeHtml(item.desc)}${escapeHtml(tabNote)}</span>
-            ${info.note ? `<span style="color:var(--text-muted)">${escapeHtml(info.note)}</span>` : ''}
+            <button type="button" class="btn btn-sm js-open-portal" data-portal-id="${escapeHtml(item.id)}" data-portal-url="${escapeHtml(item.url)}" title="Mở trang này để xem trực tiếp">
+              <i data-lucide="external-link" class="ic-cyan"></i>
+            </button>
           </div>
-          <button type="button" class="btn btn-sm js-open-portal" data-portal-id="${escapeHtml(item.id)}" data-portal-url="${escapeHtml(item.url)}">
-            <i data-lucide="log-in" class="ic-cyan"></i>
-            <span>Mở / Đăng nhập</span>
-          </button>
+          <div class="portal-cred-grid">
+            <input class="input" type="text" autocomplete="off" data-cred-user="${escapeHtml(item.id)}" value="${escapeHtml(cred.username || '')}" placeholder="Tài khoản ${escapeHtml(item.id.toUpperCase())}..." />
+            <input class="input" type="password" autocomplete="new-password" data-cred-pass="${escapeHtml(item.id)}" placeholder="${escapeHtml(passPh)}" />
+          </div>
         </div>
       `;
     }).join('');
 
     listEl.querySelectorAll('.js-open-portal').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const pid = btn.getAttribute('data-portal-id');
+      btn.addEventListener('click', () => {
         const url = btn.getAttribute('data-portal-url');
-        if (bridgeOnline) {
-          try {
-            const res = await localBridgeOpenPortal(pid);
-            if (res && res.opened && res.opened[pid]) {
-              notify(`Đã mở tab ${pid.toUpperCase()} trên Cốc Cốc máy trạm.`);
-              return;
-            }
-          } catch {
-            // fallback mở cửa sổ trình duyệt thường
-          }
-        }
-        window.open(url, '_blank', 'noopener');
+        if (url) window.open(url, '_blank', 'noopener');
       });
     });
     refreshIcons();
@@ -822,6 +825,29 @@ function bindGlobalUi() {
   document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async (ev) => {
     await handleRefreshTelemetry(ev.currentTarget);
     openPortalConnectModal();
+  });
+  document.getElementById('portal-save-creds-btn')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const creds = {};
+    PORTAL_LINKS.forEach((item) => {
+      const uEl = document.querySelector(`[data-cred-user="${item.id}"]`);
+      const pEl = document.querySelector(`[data-cred-pass="${item.id}"]`);
+      creds[item.id] = {
+        username: uEl ? uEl.value.trim() : '',
+        password: pEl ? pEl.value : ''
+      };
+    });
+    btn.disabled = true;
+    try {
+      await localBridgeSaveCredentials(creds);
+      notify('Đã lưu tài khoản cục bộ vào bridge_config.json. Đang khởi chạy trình duyệt ẩn & lấy số...');
+      await handleRefreshTelemetry(btn);
+      await openPortalConnectModal();
+    } catch (err) {
+      notify(`Không lưu được tài khoản cục bộ: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Header & Core Triggers

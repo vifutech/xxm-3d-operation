@@ -2614,9 +2614,26 @@ textarea {
   border: 1px solid var(--divider);
   background: var(--surface-subtle);
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.portal-connect-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.portal-cred-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.portal-cred-grid .input {
+  padding: 7px 10px;
+  font-size: 0.8rem;
 }
 
 .portal-connect-meta {

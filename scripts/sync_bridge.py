@@ -217,7 +217,7 @@ def get_tab_ws(substr: str, port: int = 9222) -> Optional[str]:
     return None
 
 
-def open_cdp_tab(url: str, port: int = 9222) -> bool:
+def open_cdp_tab(url: str, port: int = 9223) -> bool:
     encoded = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=-._~%")
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{encoded}", method="PUT")
@@ -229,6 +229,155 @@ def open_cdp_tab(url: str, port: int = 9222) -> bool:
                 return 200 <= r.status < 300
         except Exception:
             return False
+
+
+def find_chromium_executable() -> Optional[str]:
+    candidates = [
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "CocCoc", "Browser", "Application", "browser.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "CocCoc", "Browser", "Application", "browser.exe"),
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def ensure_headless_browser(port: int = 9223) -> bool:
+    """Khởi chạy trình duyệt ẩn (--headless=new) riêng biệt, không hiện trên Taskbar."""
+    if get_cdp_tabs(port):
+        return True
+    exe = find_chromium_executable()
+    if not exe:
+        log("Không tìm thấy Chrome/Edge/Cốc Cốc để chạy trình duyệt ẩn.")
+        return False
+
+    profile_dir = os.path.join(os.environ.get("LOCALAPPDATA", str(SCRIPT_DIR)), "XXM_3D_Bridge_Profile")
+    os.makedirs(profile_dir, exist_ok=True)
+    args = [
+        exe,
+        "--headless=new",
+        f"--remote-debugging-port={port}",
+        f"--user-data-dir={profile_dir}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-gpu",
+        "--window-size=1440,900",
+        "about:blank",
+    ]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+    except Exception as exc:
+        log(f"Không thể khởi động trình duyệt ẩn: {exc}")
+        return False
+
+    for _ in range(20):
+        time.sleep(0.4)
+        if get_cdp_tabs(port):
+            log(f"Đã khởi động trình duyệt ẩn riêng tại CDP cổng {port} ({os.path.basename(exe)}).")
+            return True
+    return False
+
+
+def ensure_portal_tab_and_login(
+    portal_key: str,
+    target_url: str,
+    host_substr: str,
+    config: Dict[str, Any],
+    port: int,
+) -> Optional[str]:
+    """Đảm bảo tab portal đã mở trong trình duyệt ẩn và tự đăng nhập nếu có credentials."""
+    if config.get("headless_browser", True):
+        if not ensure_headless_browser(port):
+            return None
+
+    ws = get_tab_ws(host_substr, port)
+    if not ws:
+        if not open_cdp_tab(target_url, port):
+            return None
+        for _ in range(20):
+            time.sleep(0.45)
+            ws = get_tab_ws(host_substr, port)
+            if ws:
+                break
+        if not ws:
+            return None
+        time.sleep(1.8)
+
+    creds = (config.get("portal_credentials") or {}).get(portal_key) or {}
+    username = str(creds.get("username") or "").strip()
+    password = str(creds.get("password") or "")
+
+    c = None
+    try:
+        c = CDPClient(ws, timeout=20)
+        has_login = c.eval_js(
+            """(() => {
+              const pw = Array.from(document.querySelectorAll('input[type="password"]'))
+                .find(el => el.offsetParent !== null || getComputedStyle(el).display !== 'none');
+              return Boolean(pw);
+            })()"""
+        )
+        if has_login and username and password:
+            log(f"Phát hiện màn hình đăng nhập {portal_key.upper()} — đang tự động đăng nhập...")
+            login_js = (
+                """((u, p) => {
+                  const setVal = (el, val) => {
+                    if (!el) return;
+                    const proto = el.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLElement.prototype;
+                    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    if (desc && desc.set) desc.set.call(el, val);
+                    else el.value = val;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                  };
+                  const pwEl = Array.from(document.querySelectorAll('input[type="password"]'))
+                    .find(el => el.offsetParent !== null || getComputedStyle(el).display !== 'none');
+                  if (!pwEl) return 'no_pw';
+                  const form = pwEl.closest('form') || document;
+                  const userEl = Array.from(form.querySelectorAll('input[type="text"], input[type="email"], input:not([type])'))
+                    .find(el => el !== pwEl && el.type !== 'hidden' && (el.offsetParent !== null || getComputedStyle(el).display !== 'none'));
+                  if (!userEl) return 'no_user';
+                  setVal(userEl, u);
+                  setVal(pwEl, p);
+                  const btn = Array.from(form.querySelectorAll('button, input[type="submit"], a.btn, .t-Button'))
+                    .find(b => b.type === 'submit' || /đăng nhập|login|sign in|log in/i.test((b.innerText || b.value || '').trim()));
+                  if (btn) { btn.click(); return 'clicked'; }
+                  if (form.tagName === 'FORM') { form.submit(); return 'submitted'; }
+                  return 'filled_only';
+                })("""
+                + json.dumps(username)
+                + ", "
+                + json.dumps(password)
+                + ")"
+            )
+            action_res = c.eval_js(login_js)
+            log(f"Kết quả gửi form đăng nhập {portal_key.upper()}: {action_res}")
+            for _ in range(20):
+                time.sleep(0.5)
+                still_pw = c.eval_js("!!document.querySelector('input[type=\"password\"]')")
+                if not still_pw:
+                    break
+            time.sleep(1.5)
+            ws_after = get_tab_ws(host_substr, port)
+            if ws_after:
+                ws = ws_after
+    except Exception as exc:
+        log(f"Lỗi kiểm tra đăng nhập {portal_key.upper()}: {exc}")
+    finally:
+        if c:
+            c.close()
+
+    return ws
 
 
 # ==============================================================================
@@ -264,7 +413,7 @@ def _parse_vn_num(raw: Any) -> Optional[float]:
         return None
 
 
-def collect_xhq_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
     """Đọc Tồn cuối Clinker & Xi măng từ XHQ BC_CA_PXXM."""
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["xhq"]}
     inv: Dict[str, Any] = {
@@ -276,10 +425,10 @@ def collect_xhq_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, A
     }
     report_date = ""
 
-    ws = get_tab_ws("xhq.vicemhatien.vn", port)
+    ws = ensure_portal_tab_and_login("xhq", PORTAL_URLS["xhq"], "xhq.vicemhatien.vn", config or {}, port)
     if not ws:
         portal_info["status"] = "tab_closed"
-        portal_info["note"] = "Chưa mở tab XHQ trên Cốc Cốc"
+        portal_info["note"] = "Không khởi tạo được tab ngầm XHQ"
         return portal_info, inv, report_date
 
     today_dmy = dt.datetime.now().strftime("%d/%m/%Y")
@@ -423,7 +572,7 @@ def collect_xhq_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, A
     return portal_info, inv, report_date
 
 
-def collect_nmbp_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Đọc xe chờ Tro bay & xe chờ nhận Clinker từ NMBP /DanhSach/index (Vue list_xt)."""
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["nmbp"]}
     q: Dict[str, Any] = {
@@ -435,10 +584,10 @@ def collect_nmbp_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, 
         "clinkerDetail": "",
     }
 
-    ws = get_tab_ws("nmbp.vicemhatien.vn", port)
+    ws = ensure_portal_tab_and_login("nmbp", PORTAL_URLS["nmbp"], "nmbp.vicemhatien.vn", config or {}, port)
     if not ws:
         portal_info["status"] = "tab_closed"
-        portal_info["note"] = "Chưa mở tab NMBP trên Cốc Cốc"
+        portal_info["note"] = "Không khởi tạo được tab ngầm NMBP"
         return portal_info, q
 
     js = r"""(async () => {
@@ -521,7 +670,7 @@ def collect_nmbp_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, 
     return portal_info, q
 
 
-def collect_qlgh_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Đọc xe chờ nhận Xi măng từ QLGH (Bãi xuất hàng 3D)."""
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["qlgh"]}
     q: Dict[str, Any] = {
@@ -534,10 +683,10 @@ def collect_qlgh_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, 
         "xiMangChoTB": "",
     }
 
-    ws = get_tab_ws("qlgh.vicemhatien.com.vn", port)
+    ws = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
     if not ws:
         portal_info["status"] = "tab_closed"
-        portal_info["note"] = "Chưa mở tab QLGH trên Cốc Cốc"
+        portal_info["note"] = "Không khởi tạo được tab ngầm QLGH"
         return portal_info, q
 
     js = r"""(async () => {
@@ -640,10 +789,10 @@ def collect_qlgh_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, 
 
 
 def collect_all_telemetry(config: Dict[str, Any]) -> Dict[str, Any]:
-    port = int(config.get("telemetry_cdp_port", 9222))
-    xhq_info, inv, report_date = collect_xhq_telemetry(port)
-    nmbp_info, q_nmbp = collect_nmbp_telemetry(port)
-    qlgh_info, q_qlgh = collect_qlgh_telemetry(port)
+    port = int(config.get("telemetry_cdp_port", 9223))
+    xhq_info, inv, report_date = collect_xhq_telemetry(port, config)
+    nmbp_info, q_nmbp = collect_nmbp_telemetry(port, config)
+    qlgh_info, q_qlgh = collect_qlgh_telemetry(port, config)
 
     queues = {**q_nmbp, **q_qlgh}
     synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
@@ -1068,8 +1217,8 @@ def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = Fal
 # 5. LOCAL BRIDGE HTTP API (--serve, CHỈ CHO PHÉP 127.0.0.1:8788 & CORS WHITELIST)
 # ==============================================================================
 
-def make_bridge_handler(config: Dict[str, Any], state_path: Path):
-    cdp_port = int(config.get("telemetry_cdp_port", 9222))
+def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: Path):
+    cdp_port = int(config.get("telemetry_cdp_port", 9223))
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _cors(self) -> None:
@@ -1103,12 +1252,24 @@ def make_bridge_handler(config: Dict[str, Any], state_path: Path):
                 self._send_json(200, {
                     "ok": True,
                     "cdpPort": cdp_port,
+                    "headless": bool(config.get("headless_browser", True)),
                     "cdpOnline": len(tabs) > 0,
                     "openPortals": {
                         k: any(dom in (t.get("url") or "").lower() for t in tabs if t.get("type") == "page")
                         for k, dom in [("xhq", "xhq.vicemhatien.vn"), ("nmbp", "nmbp.vicemhatien.vn"), ("qlgh", "qlgh.vicemhatien.com.vn")]
                     },
                 })
+                return
+            if self.path.startswith("/api/portal-credentials"):
+                saved = config.get("portal_credentials") or {}
+                out = {}
+                for k in ("xhq", "nmbp", "qlgh"):
+                    item = saved.get(k) or {}
+                    out[k] = {
+                        "username": str(item.get("username") or ""),
+                        "hasPassword": bool(item.get("password")),
+                    }
+                self._send_json(200, {"ok": True, "credentials": out})
                 return
             self._send_json(404, {"ok": False, "error": "not_found"})
 
@@ -1119,6 +1280,24 @@ def make_bridge_handler(config: Dict[str, Any], state_path: Path):
                 payload = json.loads(body) if body.strip() else {}
             except Exception:
                 payload = {}
+
+            if self.path.startswith("/api/portal-credentials"):
+                incoming = payload.get("credentials") or {}
+                existing = config.setdefault("portal_credentials", {})
+                for k in ("xhq", "nmbp", "qlgh"):
+                    if k not in incoming:
+                        continue
+                    cur = existing.get(k) or {}
+                    u = str(incoming[k].get("username") or "").strip()
+                    p = str(incoming[k].get("password") or "")
+                    existing[k] = {
+                        "username": u,
+                        "password": p if p else str(cur.get("password") or ""),
+                    }
+                save_json(config_path, config)
+                log("Đã lưu portal_credentials cục bộ vào bridge_config.json.")
+                self._send_json(200, {"ok": True})
+                return
 
             if self.path.startswith("/api/refresh-telemetry"):
                 try:
@@ -1185,7 +1364,7 @@ def main() -> int:
         threading.Thread(target=_periodic_loop, daemon=True, name="PeriodicSync").start()
 
         socketserver.TCPServer.allow_reuse_address = True
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.state))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.config, args.state))
         log(f"Local bridge API đang lắng nghe tại http://127.0.0.1:{port} (CDP port {config.get('telemetry_cdp_port', 9222)})")
         try:
             server.serve_forever()

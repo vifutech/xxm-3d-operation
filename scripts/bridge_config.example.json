@@ -6,7 +6,8 @@
   "outlook_interval_minutes": 120,
   "lookback_days": 7,
   "telemetry_enabled": true,
-  "telemetry_cdp_port": 9222,
+  "telemetry_cdp_port": 9223,
+  "headless_browser": true,
   "local_server_port": 8788,
   "outlook_folders": [
     {

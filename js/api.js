@@ -259,6 +259,18 @@ export async function localBridgeOpenPortal(portal = 'all') {
   }, 8000);
 }
 
+export async function localBridgeGetCredentials() {
+  return fetchLocalBridge('/api/portal-credentials', { method: 'GET' }, 4000);
+}
+
+export async function localBridgeSaveCredentials(credentials) {
+  return fetchLocalBridge('/api/portal-credentials', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credentials })
+  }, 6000);
+}
+
 /* ============================================================================
  * DỮ LIỆU MÔ PHỎNG (CHỈ DÙNG KHI NGƯỜI DÙNG CHỦ ĐỘNG BẤM "XEM THỬ GIAO DIỆN")
  * Không chứa thông tin cá nhân, email hay URL nội bộ thật.
