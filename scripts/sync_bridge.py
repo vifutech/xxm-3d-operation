@@ -891,10 +891,11 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
 
 
 def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Đọc xe chờ Tro bay & xe chờ nhận Clinker từ NMBP /DanhSach/index (Vue list_xt)."""
+    """Đọc xe chờ Tro bay (lọc chi tiết từng NPP: chỉ tính Cân lần 1 / Đã xếp lượt) & xe chờ nhận Clinker từ NMBP /DanhSach/index."""
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["nmbp"]}
     q: Dict[str, Any] = {
         "xeChoTroBay": None,
+        "troBayByNpp": [],
         "troBayDetail": "",
         "xeChoClinker": None,
         "clinkerHt1": None,
@@ -908,21 +909,7 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         portal_info["note"] = "Không khởi tạo được tab ngầm NMBP"
         return portal_info, q
 
-    check_js = r"""(() => {
-      const href = location.href || '';
-      if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
-        return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
-      }
-      if (!window.list_xt || !list_xt.$data || !Array.isArray(list_xt.$data.data)) {
-        return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
-      }
-      try {
-        if (typeof list_xt.loadSignalR === 'function') list_xt.loadSignalR();
-      } catch (e) {}
-      return JSON.stringify({ status: 'ready' });
-    })()"""
-
-    read_js = r"""(() => {
+    trigger_js = r"""(() => {
       const href = location.href || '';
       if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
         return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
@@ -931,54 +918,128 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
       }
 
-      const rows = (list_xt.$data.data || []).filter(r => r && r.deleted !== true && r.actived !== false);
+      window.__nmbpSync = { done: false, result: null };
+
       const parseVeh = (s) => {
         const m = String(s || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
         if (!m) return [0, 0];
         return [parseInt(m[1], 10), parseInt(m[2], 10)];
       };
 
-      let clkHt1 = 0, clkBan = 0, clkHt1Reg = 0, clkHt1Call = 0, clkBanReg = 0, clkBanCall = 0;
-      let tbWait = 0, tbCall = 0, tbReg = 0, tbVendors = 0;
+      const fetchList = (typeof axios !== 'undefined')
+        ? axios.post('/DanhSach/PostData_ListXepTai', list_xt.$data.item || {})
+            .then(resp => {
+              const items = resp && resp.data && Array.isArray(resp.data.items) ? resp.data.items : null;
+              if (items) list_xt.$data.data = items;
+              return items || list_xt.$data.data || [];
+            })
+            .catch(() => list_xt.$data.data || [])
+        : Promise.resolve(list_xt.$data.data || []);
 
-      for (const r of rows) {
-        const item = String(r.itemName || '').toUpperCase();
-        const [called, reg] = parseVeh(r.numberVehicle);
-        const wait = Math.max(0, reg - called);
-        if (item.includes('CLINKER')) {
-          const cust = String(r.customerNames || '').toUpperCase();
-          const codes = Array.isArray(r.customerCodes) ? r.customerCodes : [];
-          const isHt1 = cust.includes('VICEM HÀ TIÊN') || codes.includes('0301446422');
-          if (isHt1) { clkHt1 += wait; clkHt1Call += called; clkHt1Reg += reg; }
-          else { clkBan += wait; clkBanCall += called; clkBanReg += reg; }
-        } else if (item.includes('TRO BAY')) {
-          tbVendors++;
-          tbWait += wait;
-          tbCall += called;
-          tbReg += reg;
+      fetchList.then((allRows) => {
+        const rows = (allRows || []).filter(r => r && r.deleted !== true && r.actived !== false);
+        let clkHt1 = 0, clkBan = 0, clkHt1Reg = 0, clkHt1Call = 0, clkBanReg = 0, clkBanCall = 0;
+        const tbRows = [];
+
+        for (const r of rows) {
+          const item = String(r.itemName || '').toUpperCase();
+          const [called, reg] = parseVeh(r.numberVehicle);
+          const wait = Math.max(0, reg - called);
+          if (item.includes('CLINKER')) {
+            const cust = String(r.customerNames || '').toUpperCase();
+            const codes = Array.isArray(r.customerCodes) ? r.customerCodes : [];
+            const isHt1 = cust.includes('VICEM HÀ TIÊN') || codes.includes('0301446422');
+            if (isHt1) { clkHt1 += wait; clkHt1Call += called; clkHt1Reg += reg; }
+            else { clkBan += wait; clkBanCall += called; clkBanReg += reg; }
+          } else if (item.includes('TRO BAY')) {
+            tbRows.push(r);
+          }
         }
-      }
 
-      return JSON.stringify({
-        status: 'ok',
-        totalRows: rows.length,
-        clkHt1, clkBan, clkHt1Call, clkHt1Reg, clkBanCall, clkBanReg,
-        tbWait, tbCall, tbReg, tbVendors
+        const detailPromises = tbRows.map((row) =>
+          (typeof axios !== 'undefined')
+            ? axios.post('/DanhSach/PostData_DanhSachChiTietXepTai', row)
+                .then(resp => ({ row, items: (resp && resp.data && Array.isArray(resp.data.items)) ? resp.data.items : [] }))
+                .catch(() => ({ row, items: [], error: true }))
+            : Promise.resolve({ row, items: [], error: true })
+        );
+
+        return Promise.all(detailPromises).then((details) => {
+          const nppMap = {};
+          let tbWait = 0;
+          let detailErrors = 0;
+
+          for (const d of details) {
+            if (d.error) detailErrors++;
+            const fallbackNpp = String((d.row && d.row.customerNames) || 'Không rõ NPP').trim();
+            for (const it of (d.items || [])) {
+              const st = String(it.carStateName || '').trim();
+              const stLow = st.toLowerCase();
+              const code = Number(it.carState);
+              if (/cân\s*lần\s*2|ra\s*cổng|hủy|huỷ|hoàn\s*thành/i.test(stLow)) {
+                continue;
+              }
+              const isWait = /cân\s*lần\s*1|đã\s*xếp\s*lượt/i.test(stLow) || (!stLow && (code === 2 || code === 7));
+              if (!isWait) continue;
+
+              const npp = String(it.customerName || fallbackNpp || 'Không rõ NPP').trim();
+              if (!nppMap[npp]) nppMap[npp] = { name: npp, count: 0, canLan1: 0, daXepLuot: 0 };
+              nppMap[npp].count += 1;
+              if (/cân\s*lần\s*1/i.test(stLow) || (!stLow && code === 7)) {
+                nppMap[npp].canLan1 += 1;
+              } else if (/đã\s*xếp\s*lượt/i.test(stLow) || (!stLow && code === 2)) {
+                nppMap[npp].daXepLuot += 1;
+              }
+              tbWait += 1;
+            }
+          }
+
+          const troBayByNpp = Object.values(nppMap).sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name, 'vi'));
+          window.__nmbpSync = {
+            done: true,
+            result: JSON.stringify({
+              status: 'ok',
+              totalRows: rows.length,
+              clkHt1, clkBan, clkHt1Call, clkHt1Reg, clkBanCall, clkBanReg,
+              tbWait,
+              tbVendors: tbRows.length,
+              detailErrors,
+              troBayByNpp
+            })
+          };
+        });
+      }).catch((err) => {
+        window.__nmbpSync = {
+          done: true,
+          result: JSON.stringify({ status: 'error', note: String(err || 'Lỗi đọc NMBP') })
+        };
       });
+
+      return JSON.stringify({ status: 'started' });
     })()"""
 
     c = None
     try:
         c = CDPClient(ws, timeout=20)
-        raw0 = c.eval_js(check_js)
+        raw0 = c.eval_js(trigger_js)
         res0 = json.loads(raw0) if raw0 else {}
-        if res0.get("status") != "ready":
+        if res0.get("status") != "started":
             portal_info["status"] = res0.get("status", "error")
             portal_info["note"] = res0.get("note", "")
             return portal_info, q
 
-        time.sleep(1.0)
-        raw = c.eval_js(read_js)
+        done = False
+        for _ in range(34):  # 34 * 0.35s ≈ 12s
+            time.sleep(0.35)
+            done = bool(c.eval_js("Boolean(window.__nmbpSync && window.__nmbpSync.done)"))
+            if done:
+                break
+        if not done:
+            portal_info["status"] = "error"
+            portal_info["note"] = "Quá thời gian đọc chi tiết NMBP (12s)"
+            return portal_info, q
+
+        raw = c.eval_js("window.__nmbpSync && window.__nmbpSync.result")
         res = json.loads(raw) if raw else {}
         status = res.get("status", "error")
         portal_info["status"] = status
@@ -987,15 +1048,16 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
             ht1 = int(res.get("clkHt1", 0))
             ban = int(res.get("clkBan", 0))
             tb_w = int(res.get("tbWait", 0))
-            tb_c = int(res.get("tbCall", 0))
-            tb_r = int(res.get("tbReg", 0))
+            tb_by_npp = list(res.get("troBayByNpp") or [])
             q["xeChoClinker"] = ht1 + ban
             q["clinkerHt1"] = ht1
             q["clinkerBan"] = ban
             q["clinkerDetail"] = f"HT1: {ht1} • Bán: {ban}"
             q["xeChoTroBay"] = tb_w
-            q["troBayDetail"] = f"Đã gọi {tb_c}/{tb_r} • {int(res.get('tbVendors', 0))} NCC"
-            portal_info["note"] = f"Đọc {res.get('totalRows', 0)} dòng xếp tài"
+            q["troBayByNpp"] = tb_by_npp
+            q["troBayDetail"] = " • ".join(f"{x['name']}: {x['count']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
+            err_note = f" (lỗi {int(res['detailErrors'])} NPP)" if res.get("detailErrors") else ""
+            portal_info["note"] = f"Đọc {res.get('totalRows', 0)} dòng • Tro bay {tb_w} xe{err_note}"
     except Exception as exc:
         portal_info["status"] = "error"
         portal_info["note"] = str(exc)[:180]
@@ -1034,12 +1096,15 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
       if (!/Bãi chờ nhận hàng/i.test(txt0)) {
         return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
       }
-      const btn = Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
+      const btn = document.querySelector('button[data-id="reload"]')
+        || Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
+      const tagEl = document.querySelector('[data-id="tag"]');
+      const oldStamp = (tagEl && tagEl.innerText ? tagEl.innerText : '').trim();
       if (btn) {
         try { btn.click(); } catch (e) {}
-        return JSON.stringify({ status: 'reloading' });
+        return JSON.stringify({ status: 'reloading', oldStamp });
       }
-      return JSON.stringify({ status: 'ready' });
+      return JSON.stringify({ status: 'ready', oldStamp });
     })()"""
 
     read_js = r"""(() => {
@@ -1109,7 +1174,18 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
             portal_info["note"] = res0.get("note", "")
             return portal_info, q
         if st0 == "reloading":
-            time.sleep(2.0)
+            old_stamp = str(res0.get("oldStamp") or "").strip()
+            for i in range(16):  # tối đa 8s chờ mốc "Tải lúc ..." đổi sang bản mới
+                time.sleep(0.5)
+                try:
+                    cur_stamp = str(c.eval_js("(document.querySelector('[data-id=\"tag\"]')?.innerText || '').trim()") or "").strip()
+                except Exception:
+                    cur_stamp = ""
+                if old_stamp:
+                    if cur_stamp and cur_stamp != old_stamp:
+                        break
+                elif i >= 2 and cur_stamp:
+                    break
 
         raw = c.eval_js(read_js)
         res = json.loads(raw) if raw else {}
@@ -1142,18 +1218,23 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     return portal_info, q
 
 
-def collect_all_telemetry(config: Dict[str, Any]) -> Dict[str, Any]:
+def collect_all_telemetry(config: Dict[str, Any], queues_only: bool = False) -> Dict[str, Any]:
     port = int(config.get("telemetry_cdp_port", 9223))
     fb_port = int(config.get("fallback_cdp_port", 0) or 0)
 
-    xhq_info, inv, report_date = collect_xhq_telemetry(port, config)
+    if queues_only:
+        xhq_info: Dict[str, Any] = {"status": "skipped", "note": "", "url": PORTAL_URLS["xhq"]}
+        inv: Dict[str, Any] = {}
+        report_date = ""
+    else:
+        xhq_info, inv, report_date = collect_xhq_telemetry(port, config)
     nmbp_info, q_nmbp = collect_nmbp_telemetry(port, config)
     qlgh_info, q_qlgh = collect_qlgh_telemetry(port, config)
 
     # Nếu cổng trên trình duyệt ẩn chưa đăng nhập được và có fallback_cdp_port (vd: Cốc Cốc 9222 đang mở)
     if fb_port and fb_port != port and get_cdp_tabs(fb_port):
         fb_cfg = {**config, "headless_browser": False}
-        if xhq_info.get("status") != "ok":
+        if (not queues_only) and xhq_info.get("status") != "ok":
             fb_info, fb_inv, fb_date = collect_xhq_telemetry(fb_port, fb_cfg)
             if fb_info.get("status") == "ok":
                 xhq_info, inv, report_date = fb_info, fb_inv, fb_date
@@ -1171,11 +1252,12 @@ def collect_all_telemetry(config: Dict[str, Any]) -> Dict[str, Any]:
 
     queues = {**q_nmbp, **q_qlgh}
     synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
+    mode_tag = " [queues]" if queues_only else ""
     log(
-        f"Telemetry CDP({port}): XHQ={xhq_info['status']} "
-        f"(CLK={inv['clinkerTonCuoi']}, PCB40={inv['xmPcb40TonCuoi']}, XCN={inv['xmXcnTonCuoi']}, C150={inv['xmC150TonCuoi']}) | "
-        f"NMBP={nmbp_info['status']} (TB={queues['xeChoTroBay']}, CLK={queues['xeChoClinker']}) | "
-        f"QLGH={qlgh_info['status']} (XM={queues['xeChoXiMang']})"
+        f"Telemetry CDP({port}){mode_tag}: XHQ={xhq_info['status']} "
+        f"(CLK={inv.get('clinkerTonCuoi')}, PCB40={inv.get('xmPcb40TonCuoi')}, XCN={inv.get('xmXcnTonCuoi')}, C150={inv.get('xmC150TonCuoi')}) | "
+        f"NMBP={nmbp_info['status']} (TB={queues.get('xeChoTroBay')}, CLK={queues.get('xeChoClinker')}) | "
+        f"QLGH={qlgh_info['status']} (XM={queues.get('xeChoXiMang')})"
     )
     return {
         "reportDate": report_date,
@@ -1534,7 +1616,13 @@ def post_to_apps_script(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = False, skip_outlook: bool = False) -> Dict[str, Any]:
+def run_sync_cycle(
+    config: Dict[str, Any],
+    state_path: Path,
+    dry_run: bool = False,
+    skip_outlook: bool = False,
+    queues_only: bool = False,
+) -> Dict[str, Any]:
     with _sync_lock:
         url = str(config.get("apps_script_url", "")).strip()
         bridge_key = str(config.get("bridge_api_key", "")).strip()
@@ -1551,7 +1639,7 @@ def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = Fal
 
         telemetry: Optional[Dict[str, Any]] = None
         if config.get("telemetry_enabled", True):
-            telemetry = collect_all_telemetry(config)
+            telemetry = collect_all_telemetry(config, queues_only=queues_only)
 
         if dry_run:
             log("[DRY-RUN] Không gửi dữ liệu lên Apps Script.")
@@ -1578,19 +1666,49 @@ def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = Fal
                 state["last_zdrive_sync"] = dt.datetime.now().isoformat()
 
         if telemetry is not None:
-            # Gộp với dữ liệu hợp lệ gần nhất để KHÔNG bao giờ ghi đè số cũ bằng None khi 1 cổng tạm mất phiên
+            # Gộp có chọn lọc:
+            # - XHQ: khi queues_only hoặc lỗi -> giữ nguyên inventory, reportDate, portals.xhq gần nhất
+            # - NMBP/QLGH: khi status == "ok" -> luôn ghi nhận giá trị mới nhất (kể cả 0 hoặc [])
             prev_t = state.get("last_telemetry") or {}
+            prev_portals = prev_t.get("portals") or {}
             prev_inv = prev_t.get("inventory") or {}
             prev_q = prev_t.get("queues") or {}
-            merged_inv = {k: (v if v is not None else prev_inv.get(k)) for k, v in (telemetry.get("inventory") or {}).items()}
-            merged_q = {
-                k: (v if (v is not None and v != "") else prev_q.get(k, v))
-                for k, v in (telemetry.get("queues") or {}).items()
-            }
-            telemetry["inventory"] = merged_inv
+            cur_portals = telemetry.get("portals") or {}
+            cur_inv = telemetry.get("inventory") or {}
+            cur_q = telemetry.get("queues") or {}
+
+            xhq_ok = (cur_portals.get("xhq") or {}).get("status") == "ok"
+            if queues_only:
+                telemetry["inventory"] = dict(prev_inv)
+                if prev_t.get("reportDate"):
+                    telemetry["reportDate"] = prev_t["reportDate"]
+                if prev_portals.get("xhq"):
+                    cur_portals["xhq"] = dict(prev_portals["xhq"])
+            else:
+                inv_keys = ("clinkerTonCuoi", "xmPcb40TonCuoi", "xmXcnTonCuoi", "xmC150TonCuoi", "xmTongTonCuoi")
+                telemetry["inventory"] = {
+                    k: (cur_inv.get(k) if (xhq_ok or cur_inv.get(k) is not None) else prev_inv.get(k))
+                    for k in inv_keys
+                }
+                if not telemetry.get("reportDate") and prev_t.get("reportDate"):
+                    telemetry["reportDate"] = prev_t["reportDate"]
+
+            nmbp_ok = (cur_portals.get("nmbp") or {}).get("status") == "ok"
+            qlgh_ok = (cur_portals.get("qlgh") or {}).get("status") == "ok"
+            nmbp_keys = ("xeChoTroBay", "troBayByNpp", "troBayDetail", "xeChoClinker", "clinkerHt1", "clinkerBan", "clinkerDetail")
+            qlgh_keys = ("xeChoXiMang", "xiMangDetail", "xiMangTongNhaMay", "xiMangDangNhan", "xiMangChoCanRa", "xiMangCho180p", "xiMangChoTB")
+            merged_q: Dict[str, Any] = dict(prev_q)
+            for k in nmbp_keys:
+                if nmbp_ok:
+                    merged_q[k] = cur_q.get(k)
+                elif cur_q.get(k) not in (None, "", []):
+                    merged_q[k] = cur_q.get(k)
+            for k in qlgh_keys:
+                if qlgh_ok:
+                    merged_q[k] = cur_q.get(k)
+                elif cur_q.get(k) not in (None, ""):
+                    merged_q[k] = cur_q.get(k)
             telemetry["queues"] = merged_q
-            if not telemetry.get("reportDate") and prev_t.get("reportDate"):
-                telemetry["reportDate"] = prev_t["reportDate"]
 
             res_t = post_to_apps_script(url, {"action": "bridge_sync_telemetry", "bridgeKey": bridge_key, "telemetry": telemetry})
             log(f"Đồng bộ Telemetry -> Apps Script: {res_t}")
@@ -1695,7 +1813,8 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
 
             if self.path.startswith("/api/refresh-telemetry"):
                 try:
-                    res = run_sync_cycle(config, state_path, dry_run=False, skip_outlook=True)
+                    mode = str(payload.get("mode") or "all").lower()
+                    res = run_sync_cycle(config, state_path, dry_run=False, skip_outlook=True, queues_only=(mode == "queues"))
                     self._send_json(200, {"ok": True, "telemetry": res.get("telemetry")})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
@@ -1749,6 +1868,12 @@ def main() -> int:
             mail_sec = mail_mins * 60
             last_mail_ts = time.monotonic()
             log(f"Luồng đồng bộ nền đã bật: XHQ/Xe chờ mỗi {tele_mins} phút (giữ phiên đăng nhập) • Mail BQD mỗi {mail_mins} phút.")
+            # Đồng bộ làm nóng dữ liệu ngay sau khi khởi động cầu nối
+            time.sleep(3)
+            try:
+                run_sync_cycle(config, args.state, dry_run=False, skip_outlook=True)
+            except Exception as exc:
+                log(f"Lỗi đồng bộ khởi động: {exc}")
             while True:
                 time.sleep(tele_sec)
                 try:

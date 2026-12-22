@@ -12,7 +12,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261222f';
+} from './api.js?v=20261222g';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -186,7 +186,7 @@ function renderShiftAndCoreHud() {
           <strong style="font-size:0.84rem">Tồn cuối XHQ (${escapeHtml(t.reportDate || '--')})</strong>
           <span class="status-pill ${p.xhq?.status === 'ok' ? 'status-fresh' : 'status-unknown'}">${portalStatusLabel(p.xhq?.status)}</span>
         </div>
-        <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtTon(inv.clinkerTonCuoi)}</strong> tấn</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Tồn Clinker: <strong>${fmtTon(inv.clinkerTonCuoi)}</strong> tấn</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">PCB40: <strong>${fmtTon(inv.xmPcb40TonCuoi)}</strong> • XCN: <strong>${fmtTon(inv.xmXcnTonCuoi)}</strong> • C150: <strong>${fmtTon(inv.xmC150TonCuoi)}</strong></div>
       </div>
       <div class="stat-box" style="display:flex;flex-direction:column;gap:5px">
@@ -194,7 +194,7 @@ function renderShiftAndCoreHud() {
           <strong style="font-size:0.84rem">Xe chờ (NMBP &amp; QLGH)</strong>
           <span class="status-pill ${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'status-fresh' : 'status-unknown'}">${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'Đã kết nối' : 'Kiểm tra cổng'}</span>
         </div>
-        <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : ''}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${Array.isArray(q.troBayByNpp) && q.troBayByNpp.length ? `(${q.troBayByNpp.map((n) => `${escapeHtml(n.name)}: ${fmtInt(n.count)}`).join(' • ')})` : (q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : '')}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtInt(q.xeChoClinker)}</strong> xe ${q.clinkerDetail ? `(${escapeHtml(q.clinkerDetail)})` : ''}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe ${q.xiMangDetail ? `(${escapeHtml(q.xiMangDetail)})` : ''}</div>
       </div>
@@ -248,12 +248,22 @@ function renderTelemetryPanel() {
       })()
     : 'Chưa đồng bộ';
 
+  const troBayNpp = Array.isArray(q.troBayByNpp) ? q.troBayByNpp : [];
+  const troBaySubHtml = troBayNpp.length > 0
+    ? `<div class="tele-npp-list">${troBayNpp.map((npp) => {
+        const parts = [];
+        if (Number(npp.canLan1) > 0) parts.push(`Cân lần 1: ${fmtInt(npp.canLan1)}`);
+        if (Number(npp.daXepLuot) > 0) parts.push(`Đã xếp lượt: ${fmtInt(npp.daXepLuot)}`);
+        const tip = parts.join(' • ') || 'Đang chờ';
+        return `<div class="tele-npp-chip" title="${escapeHtml(tip)}"><span class="tele-npp-name">${escapeHtml(npp.name)}</span><strong class="tele-npp-cnt">${fmtInt(npp.count)}</strong></div>`;
+      }).join('')}</div>`
+    : `<span class="tele-q-sub">${escapeHtml(q.troBayDetail || 'Không có xe chờ')}</span>`;
+
   bodyEl.innerHTML = `
     <div class="tele-section">
       <div class="inv-clinker-card">
         <div class="inv-clinker-left">
-          <span class="inv-clinker-tag">Clinker tồn cuối</span>
-          <span class="inv-clinker-sub">XHQ • BC_CA_PXXM</span>
+          <span class="inv-clinker-tag">Tồn Clinker</span>
         </div>
         <div class="inv-clinker-num">
           <span class="num-int">${escapeHtml(clk.intPart)}</span><span class="num-dec">${escapeHtml(clk.decPart)}</span><span class="tele-unit">t</span>
@@ -296,13 +306,16 @@ function renderTelemetryPanel() {
         <span>${q.xiMangChoTB ? 'TB ' + escapeHtml(q.xiMangChoTB) : 'NMBP • QLGH'}</span>
       </div>
       <div class="tele-queue-grid">
-        <div class="inv-queue-card is-green">
-          <span class="inv-q-icon"><i data-lucide="wind"></i></span>
-          <div class="tele-q-info">
-            <span class="tele-q-name">Tro bay</span>
-            <span class="tele-q-sub">${escapeHtml(q.troBayDetail || 'Từ NMBP')}</span>
+        <div class="inv-queue-card is-green is-tro-bay">
+          <div class="inv-q-main-row">
+            <span class="inv-q-icon"><i data-lucide="wind"></i></span>
+            <div class="tele-q-info">
+              <span class="tele-q-name">Tro bay</span>
+              ${troBayNpp.length > 0 ? '<span class="tele-q-sub">Cân lần 1 / Đã xếp lượt</span>' : ''}
+            </div>
+            <span class="tele-q-val">${fmtInt(q.xeChoTroBay)}<span class="tele-unit">xe</span></span>
           </div>
-          <span class="tele-q-val">${fmtInt(q.xeChoTroBay)}<span class="tele-unit">xe</span></span>
+          ${troBaySubHtml}
         </div>
         <div class="inv-queue-card is-amber">
           <span class="inv-q-icon"><i data-lucide="truck"></i></span>
@@ -826,6 +839,40 @@ function syncSceneSidebarOffset() {
   scene3d?.setViewportInsets(leftInset, rightInset);
 }
 
+let bootQueueRefreshInFlight = false;
+
+async function refreshLiveQueuesOnBoot() {
+  if (bootQueueRefreshInFlight) return;
+  bootQueueRefreshInFlight = true;
+  const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
+  try {
+    const h = await localBridgeHealth();
+    if (h && h.lastTelemetry && h.lastTelemetry.syncedAt) {
+      const curMs = state.telemetry?.syncedAt ? Date.parse(state.telemetry.syncedAt) : 0;
+      const brMs = Date.parse(h.lastTelemetry.syncedAt);
+      if (!Number.isNaN(brMs) && brMs > (Number.isNaN(curMs) ? 0 : curMs)) {
+        state.telemetry = h.lastTelemetry;
+        renderTelemetryPanel();
+        renderShiftAndCoreHud();
+      }
+    }
+    if (!h || !h.ok) return;
+
+    refreshIconBtn?.classList.add('is-spinning');
+    const res = await localBridgeRefreshTelemetry({ mode: 'queues' });
+    if (res && res.telemetry) {
+      state.telemetry = res.telemetry;
+      renderTelemetryPanel();
+      renderShiftAndCoreHud();
+    }
+  } catch {
+    // Mở ngoài máy trạm hoặc cầu nối chưa bật: giữ dữ liệu mới nhất từ Google Sheets
+  } finally {
+    refreshIconBtn?.classList.remove('is-spinning');
+    bootQueueRefreshInFlight = false;
+  }
+}
+
 async function enterAppAndLoadData() {
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
@@ -851,6 +898,9 @@ async function enterAppAndLoadData() {
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(renderShiftAndCoreHud, 15000);
+
+  // Tự lấy số liệu xe chờ giao nhận mới nhất ngay khi khởi chạy lại app (không chặn cảnh 3D)
+  refreshLiveQueuesOnBoot();
 }
 
 function showAuthError(msg) {

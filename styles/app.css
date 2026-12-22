@@ -2768,6 +2768,71 @@ textarea {
   line-height: 1;
 }
 
+.inv-queue-card.is-tro-bay {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.inv-q-main-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.tele-npp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(34, 197, 94, 0.28);
+}
+
+.tele-npp-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3.5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  background: rgba(34, 197, 94, 0.12);
+  font-size: 0.67rem;
+  line-height: 1.25;
+}
+
+.tele-npp-name {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tele-npp-cnt {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(34, 197, 94, 0.24);
+  color: #4ade80;
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='light'] .tele-npp-list {
+  border-top-color: rgba(21, 128, 61, 0.24);
+}
+[data-theme='light'] .tele-npp-chip {
+  border-color: #86efac;
+  background: #dcfce7;
+}
+[data-theme='light'] .tele-npp-cnt {
+  background: #16a34a;
+  color: #ffffff;
+}
+
 .telemetry-foot {
   padding-top: 8px;
   border-top: 1px solid var(--divider);

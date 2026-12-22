@@ -243,12 +243,14 @@ export async function localBridgeHealth() {
   return fetchLocalBridge('/api/health', { method: 'GET' }, 3000);
 }
 
-export async function localBridgeRefreshTelemetry() {
+export async function localBridgeRefreshTelemetry(options = {}) {
+  const mode = options && options.mode === 'queues' ? 'queues' : 'all';
+  const timeoutMs = mode === 'queues' ? 30000 : 60000;
   return fetchLocalBridge('/api/refresh-telemetry', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: '{}'
-  }, 60000);
+    body: JSON.stringify({ mode })
+  }, timeoutMs);
 }
 
 export async function localBridgeOpenPortal(portal = 'all') {
