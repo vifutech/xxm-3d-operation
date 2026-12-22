@@ -248,7 +248,7 @@ export async function localBridgeRefreshTelemetry() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}'
-  }, 30000);
+  }, 60000);
 }
 
 export async function localBridgeOpenPortal(portal = 'all') {

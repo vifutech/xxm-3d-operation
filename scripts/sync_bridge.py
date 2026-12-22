@@ -67,6 +67,13 @@ PORTAL_URLS = {
     "qlgh": "https://qlgh.vicemhatien.com.vn/ords/r/ereport/ereport/bai-xuat-hang-3d",
 }
 
+XHQ_DIRECT_REPORT_URL = (
+    "https://xhq.vicemhatien.vn/ReportServer/Pages/ReportViewer.aspx?"
+    "%2fNH%C3%80+M%C3%81Y+B%C3%8CNH+PH%C6%AF%E1%BB%9AC%2f"
+    "B%C3%A1o+c%C3%A1o+s%E1%BA%A3n+xu%E1%BA%A5t+c%C3%A1c+ph%C3%A2n+x%C6%B0%E1%BB%9Fng%2f"
+    "BC_CA_PXXM&rs:Command=Render"
+)
+
 ALLOWED_CORS_ORIGINS = {
     "https://vifutech.github.io",
     "http://127.0.0.1:8787",
@@ -433,34 +440,47 @@ def ensure_portal_tab_and_login(
     password = str(creds.get("password") or "")
 
     # Trường hợp đặc biệt: XHQ dùng HTTP NTLM/Negotiate (401 Unauthorized)
+    # Trên trình duyệt ẩn (headless), mở trực tiếp ReportViewer.aspx để không bị kẹt iframe rỗng trong /indx/sv/
     if portal_key == "xhq":
+        is_headless = bool(config.get("headless_browser", True))
+        direct_url = XHQ_DIRECT_REPORT_URL if is_headless else target_url
         c = None
-        need_auth = False
+        need_nav = False
         try:
             c = CDPClient(ws, timeout=15)
             state_xhq = c.eval_js(
-                """(() => ({
-                  href: location.href || '',
-                  title: document.title || '',
-                  text: (document.body && document.body.innerText || '').slice(0, 300),
-                  hasIframe: !!document.querySelector('iframe')
-                }))()"""
+                r"""(() => {
+                  const ifr = document.querySelector('iframe');
+                  let ifrLen = 0;
+                  try { ifrLen = ifr && ifr.contentDocument && ifr.contentDocument.body ? ifr.contentDocument.body.innerText.length : 0; } catch (e) {}
+                  return {
+                    href: location.href || '',
+                    title: document.title || '',
+                    text: (document.body && document.body.innerText || '').slice(0, 600),
+                    hasReport: /NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test((document.body && document.body.innerText) || ''),
+                    ifrLen
+                  };
+                })()"""
             ) or {}
             t_low = (state_xhq.get("title", "") + " " + state_xhq.get("text", "")).lower()
             h_low = state_xhq.get("href", "").lower()
-            if "401" in t_low or "unauthorized" in t_low or h_low.startswith("chrome-error") or (not state_xhq.get("hasIframe") and "bc_ca_pxxm" not in t_low):
-                need_auth = True
+            if "401" in t_low or "unauthorized" in t_low or h_low.startswith("chrome-error"):
+                need_nav = True
+            elif is_headless and not state_xhq.get("hasReport"):
+                need_nav = True
+            elif (not is_headless) and state_xhq.get("ifrLen", 0) < 100 and not state_xhq.get("hasReport"):
+                need_nav = True
         except Exception:
-            need_auth = True
+            need_nav = True
         finally:
             if c:
                 c.close()
 
-        if need_auth and username and password:
-            log("XHQ cần xác thực NTLM — đang gửi thông tin đăng nhập qua CDP Fetch.authRequired...")
-            res_auth = navigate_with_http_auth(ws, target_url, username, password, max_wait=14.0)
+        if need_nav and username and password:
+            log(f"XHQ đang mở & xác thực NTLM trực tiếp ReportViewer...")
+            res_auth = navigate_with_http_auth(ws, direct_url, username, password, max_wait=16.0)
             log(f"XHQ navigate_with_http_auth: {res_auth}")
-            time.sleep(2.5)
+            time.sleep(2.0)
             kept = dedupe_portal_tabs(host_substr, port)
             if kept:
                 ws = kept.get("webSocketDebuggerUrl")
@@ -532,12 +552,21 @@ def ensure_portal_tab_and_login(
             )
             action_res = c.eval_js(login_js)
             log(f"Kết quả gửi form đăng nhập {portal_key.upper()}: {action_res}")
-            for _ in range(24):
+            for _ in range(16):
                 time.sleep(0.5)
                 still_pw = c.eval_js("!!document.querySelector('input[type=\"password\"]')")
                 if not still_pw:
                     break
-            time.sleep(1.8)
+            # Fallback cho NMBP nếu click button chưa submit do validation/handler
+            if portal_key == "nmbp" and c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
+                c.eval_js("(() => { const f = document.querySelector('form.signin-form, form'); if (f) f.submit(); })()")
+                for _ in range(16):
+                    time.sleep(0.5)
+                    if not c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
+                        break
+            time.sleep(1.5)
+            if c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
+                log(f"CẢNH BÁO: {portal_key.upper()} vẫn còn ở trang đăng nhập — kiểm tra lại tài khoản/mật khẩu.")
 
         # Sau khi đăng nhập (hoặc đang giữ session sống), điều hướng đúng trang đích & xử lý ?session= động của QLGH
         href_now = str(c.eval_js("location.href || ''") or "")
@@ -705,7 +734,23 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
         return res;
       }
 
-      // Thử fetch cùng origin báo cáo hôm nay trước
+      // 1. Ưu tiên đọc trực tiếp từ document (khi mở thẳng ReportViewer.aspx trên headless 9223)
+      const directParsed = parseDoc(document);
+      if (directParsed.clinkerTonCuoi !== null || directParsed.xmPcb40TonCuoi !== null) {
+        return JSON.stringify({ status: 'ok', method: 'direct_reportviewer', data: directParsed });
+      }
+
+      // 2. Đọc trực tiếp từ iframe ReportViewer đang mở (khi dùng /indx/sv/ trên Cốc Cốc 9222)
+      const ifr = document.querySelector('iframe');
+      if (ifr && ifr.contentDocument) {
+        const parsed = parseDoc(ifr.contentDocument);
+        if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
+          return JSON.stringify({ status: 'ok', method: 'iframe_dom', data: parsed });
+        }
+        return JSON.stringify({ status: 'parse_error', note: 'Iframe XHQ chưa tải xong bảng Tồn cuối' });
+      }
+
+      // 3. Fallback: fetch HTML4.0 cùng origin báo cáo hôm nay
       try {
         const url = '/ReportServer?%2fNH%C3%80+M%C3%81Y+B%C3%8CNH+PH%C6%AF%E1%BB%9AC%2fB%C3%A1o+c%C3%A1o+s%E1%BA%A3n+xu%E1%BA%A5t+c%C3%A1c+ph%C3%A2n+x%C6%B0%E1%BB%9Fng%2fBC_CA_PXXM&rs:Command=Render&rs:Format=HTML4.0&Date=' + encodeURIComponent(todayDmy);
         const resp = await fetch(url, { credentials: 'include' });
@@ -721,16 +766,7 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
         }
       } catch (e) {}
 
-      // Fallback: đọc trực tiếp từ iframe ReportViewer đang mở
-      const ifr = document.querySelector('iframe');
-      if (ifr && ifr.contentDocument) {
-        const parsed = parseDoc(ifr.contentDocument);
-        if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
-          return JSON.stringify({ status: 'ok', method: 'iframe_dom', data: parsed });
-        }
-        return JSON.stringify({ status: 'parse_error', note: 'Không đọc được bảng Tồn cuối từ iframe XHQ' });
-      }
-      return JSON.stringify({ status: 'wrong_page', note: 'Mở trang BC_CA_PXXM trên tab XHQ' });
+      return JSON.stringify({ status: 'wrong_page', note: 'Mở trang BC_CA_PXXM hoặc kiểm tra tài khoản NTLM XHQ' });
     })(""" + json.dumps(today_dmy) + ")"
 
     c = None
@@ -779,7 +815,7 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     js = r"""(async () => {
       const href = location.href || '';
       if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
-        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại NMBP' });
+        return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
       }
       if (!window.list_xt || !list_xt.$data || !Array.isArray(list_xt.$data.data)) {
         return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
@@ -1473,6 +1509,7 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
         def do_GET(self) -> None:
             if self.path.startswith("/api/health"):
                 tabs = get_cdp_tabs(cdp_port)
+                st_data = load_json(state_path, {})
                 self._send_json(200, {
                     "ok": True,
                     "cdpPort": cdp_port,
@@ -1482,6 +1519,7 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                         k: any(dom in (t.get("url") or "").lower() for t in tabs if t.get("type") == "page")
                         for k, dom in [("xhq", "xhq.vicemhatien.vn"), ("nmbp", "nmbp.vicemhatien.vn"), ("qlgh", "qlgh.vicemhatien.com.vn")]
                     },
+                    "lastTelemetry": st_data.get("last_telemetry") or None,
                 })
                 return
             if self.path.startswith("/api/portal-credentials"):

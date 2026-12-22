@@ -2873,6 +2873,90 @@ textarea {
   gap: 10px;
 }
 
+.portal-modal-foot {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.portal-work-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.portal-work-banner.is-done {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.portal-work-banner.is-warn {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.portal-work-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.portal-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  border: 2px solid rgba(56, 189, 248, 0.25);
+  border-top-color: #0ea5e9;
+  animation: spinRefresh 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.portal-work-banner.is-done .portal-spinner,
+.portal-work-banner.is-warn .portal-spinner {
+  animation: none;
+  border: none;
+  width: 10px;
+  height: 10px;
+}
+.portal-work-banner.is-done .portal-spinner { background: #22c55e; }
+.portal-work-banner.is-warn .portal-spinner { background: #f59e0b; }
+
+.portal-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.portal-work-banner.is-done .portal-progress-track,
+.portal-work-banner.is-warn .portal-progress-track {
+  display: none;
+}
+
+.portal-progress-bar {
+  width: 42%;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #0ea5e9, #3b82f6, #22d3ee);
+  animation: portalSlide 1.15s ease-in-out infinite;
+}
+
+@keyframes portalSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+.btn.is-busy svg {
+  animation: spinRefresh 0.8s linear infinite;
+}
+
 .portal-cred-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2880,8 +2964,9 @@ textarea {
 }
 
 .portal-cred-grid .input {
-  padding: 7px 10px;
+  padding: 8px 11px;
   font-size: 0.8rem;
+  min-width: 0;
 }
 
 .portal-connect-meta {

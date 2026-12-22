@@ -12,7 +12,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261222e';
+} from './api.js?v=20261222f';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -344,11 +344,56 @@ function renderTelemetryPanel() {
   refreshIcons();
 }
 
-async function openPortalConnectModal() {
+function setPortalWorkState(mode, text = '') {
+  const workBanner = document.getElementById('portal-work-banner');
+  const workText = document.getElementById('portal-work-text');
+  const refreshBtn = document.getElementById('portal-refresh-now-btn');
+  const saveBtn = document.getElementById('portal-save-creds-btn');
+  const openAllBtn = document.getElementById('portal-open-all-btn');
+
+  if (workBanner) {
+    workBanner.classList.remove('hidden', 'is-done', 'is-warn');
+    if (mode === 'idle') workBanner.classList.add('hidden');
+    else if (mode === 'done') workBanner.classList.add('is-done');
+    else if (mode === 'warn') workBanner.classList.add('is-warn');
+  }
+  if (workText && text) workText.textContent = text;
+
+  const isWorking = mode === 'working';
+  if (refreshBtn) {
+    refreshBtn.disabled = isWorking;
+    refreshBtn.classList.toggle('is-busy', isWorking);
+    const lbl = refreshBtn.querySelector('span');
+    if (lbl) lbl.textContent = isWorking ? 'Đang quét...' : 'Quét ngay';
+  }
+  if (saveBtn) {
+    saveBtn.disabled = isWorking;
+    saveBtn.classList.toggle('is-busy', isWorking);
+    const lbl = saveBtn.querySelector('span');
+    if (lbl) lbl.textContent = isWorking ? 'Đang xử lý...' : 'Lưu & Đăng nhập ngầm';
+  }
+  if (openAllBtn) openAllBtn.disabled = isWorking;
+
+  if (isWorking) {
+    document.querySelectorAll('#portal-connect-list .status-pill').forEach((el) => {
+      el.className = 'status-pill status-unknown';
+      el.textContent = 'Đang kiểm tra...';
+    });
+  }
+}
+
+function summarizePortalResults(telemetry) {
+  const p = (telemetry && telemetry.portals) || {};
+  const label = (k) => `${k.toUpperCase()}: ${portalStatusLabel(p[k]?.status)}`;
+  const allOk = ['xhq', 'nmbp', 'qlgh'].every((k) => p[k]?.status === 'ok');
+  return { allOk, text: [label('xhq'), label('nmbp'), label('qlgh')].join(' • ') };
+}
+
+async function openPortalConnectModal(preserveWorkBanner = false) {
   openOverlay('portal-connect-modal', false);
   const banner = document.getElementById('portal-bridge-status');
   const listEl = document.getElementById('portal-connect-list');
-  const p = (state.telemetry && state.telemetry.portals) || {};
+  if (!preserveWorkBanner) setPortalWorkState('idle');
 
   if (banner) {
     banner.className = 'portal-bridge-banner';
@@ -366,6 +411,11 @@ async function openPortalConnectModal() {
     bridgeOnline = Boolean(h && h.ok);
     openPortals = (h && h.openPortals) || {};
     savedCreds = (cRes && cRes.credentials) || {};
+    if (h && h.lastTelemetry) {
+      state.telemetry = h.lastTelemetry;
+      renderTelemetryPanel();
+      renderShiftAndCoreHud();
+    }
     if (banner) {
       banner.className = `portal-bridge-banner ${bridgeOnline ? 'is-online' : 'is-offline'}`;
       banner.innerHTML = bridgeOnline
@@ -379,6 +429,8 @@ async function openPortalConnectModal() {
     }
   }
 
+  const p = (state.telemetry && state.telemetry.portals) || {};
+
   if (listEl) {
     const portalHints = {
       xhq: 'Xác thực NTLM/Windows (vd: DOMAIN\\user hoặc user nội bộ)',
@@ -391,7 +443,7 @@ async function openPortalConnectModal() {
       const pillCls = st === 'ok' ? 'status-fresh' : (st === 'unknown' ? 'status-unknown' : 'status-stale');
       const cred = savedCreds[item.id] || {};
       const tabNote = bridgeOnline ? (openPortals[item.id] ? ' • Đang chạy ngầm' : ' • Sẽ tự mở ngầm') : '';
-      const passPh = cred.hasPassword ? '•••••••• (đã lưu, để trống nếu giữ nguyên)' : 'Nhập mật khẩu...';
+      const passPh = cred.hasPassword ? '•••••••• (để trống nếu giữ nguyên)' : 'Nhập mật khẩu...';
       return `
         <div class="portal-connect-row" data-portal-row="${escapeHtml(item.id)}">
           <div class="portal-connect-top">
@@ -886,12 +938,18 @@ function bindGlobalUi() {
     }
     PORTAL_LINKS.forEach((p) => window.open(p.url, '_blank', 'noopener'));
   });
-  document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async (ev) => {
-    await handleRefreshTelemetry(ev.currentTarget);
-    openPortalConnectModal();
+  document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async () => {
+    setPortalWorkState('working', 'Đang quét trực tiếp XHQ / NMBP / QLGH trên trình duyệt ẩn...');
+    try {
+      await handleRefreshTelemetry();
+      const s = summarizePortalResults(state.telemetry);
+      setPortalWorkState(s.allOk ? 'done' : 'warn', s.text);
+      await openPortalConnectModal(true);
+    } catch (err) {
+      setPortalWorkState('warn', `Lỗi quét: ${err.message}`);
+    }
   });
-  document.getElementById('portal-save-creds-btn')?.addEventListener('click', async (ev) => {
-    const btn = ev.currentTarget;
+  document.getElementById('portal-save-creds-btn')?.addEventListener('click', async () => {
     const creds = {};
     PORTAL_LINKS.forEach((item) => {
       const uEl = document.querySelector(`[data-cred-user="${item.id}"]`);
@@ -901,16 +959,16 @@ function bindGlobalUi() {
         password: pEl ? pEl.value : ''
       };
     });
-    btn.disabled = true;
+    setPortalWorkState('working', 'Đang lưu tài khoản cục bộ & đăng nhập ngầm cả 3 cổng...');
     try {
       await localBridgeSaveCredentials(creds);
-      notify('Đã lưu tài khoản cục bộ vào bridge_config.json. Đang khởi chạy trình duyệt ẩn & lấy số...');
-      await handleRefreshTelemetry(btn);
-      await openPortalConnectModal();
+      await handleRefreshTelemetry();
+      const s = summarizePortalResults(state.telemetry);
+      setPortalWorkState(s.allOk ? 'done' : 'warn', s.text);
+      await openPortalConnectModal(true);
     } catch (err) {
+      setPortalWorkState('warn', `Không lưu được tài khoản cục bộ: ${err.message}`);
       notify(`Không lưu được tài khoản cục bộ: ${err.message}`, 'error');
-    } finally {
-      btn.disabled = false;
     }
   });
 

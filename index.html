@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261222e" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261222e" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261222f" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261222f" />
 
   <script type="importmap">
     {
@@ -880,10 +880,10 @@
   <!-- 9. MODAL: KẾT NỐI & ĐĂNG NHẬP 1 LẦN (XHQ / NMBP / QLGH)               -->
   <!-- ===================================================================== -->
   <div id="portal-connect-modal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card glass-strong">
+    <div class="modal-card is-lg glass-strong">
       <div class="drawer-head">
         <div>
-          <h2><i data-lucide="plug-zap" class="ic-yellow"></i><span>Tài khoản &amp; Kết nối ngầm (XHQ / NMBP / QLGH)</span></h2>
+          <h2><i data-lucide="key-round" class="ic-yellow"></i><span>Tài khoản &amp; Kết nối ngầm (XHQ / NMBP / QLGH)</span></h2>
           <p class="drawer-sub">Nhập tài khoản dùng chung 1 lần — lưu cục bộ trên máy trạm để trình duyệt ẩn tự đăng nhập lại khi restart</p>
         </div>
         <button type="button" class="btn btn-icon btn-ghost" data-close="portal-connect-modal" title="Đóng">
@@ -892,18 +892,25 @@
       </div>
       <div class="drawer-body">
         <div id="portal-bridge-status" class="portal-bridge-banner"></div>
+        <div id="portal-work-banner" class="portal-work-banner hidden" role="status" aria-live="polite">
+          <div class="portal-work-row">
+            <span class="portal-spinner"></span>
+            <span id="portal-work-text">Đang kết nối và quét số liệu...</span>
+          </div>
+          <div class="portal-progress-track"><div class="portal-progress-bar"></div></div>
+        </div>
         <div id="portal-connect-list" class="portal-connect-list"></div>
         <div class="portal-security-note">
           <i data-lucide="shield-check" class="ic-green"></i>
           <span>Tài khoản/mật khẩu chỉ lưu cục bộ trong <code>scripts/bridge_config.json</code> tại máy trạm (<code>127.0.0.1:8788</code>), <strong>không</strong> gửi lên GitHub Pages hay Google Sheets. Trình duyệt ẩn chạy ngầm riêng, không hiện trên Taskbar.</span>
         </div>
       </div>
-      <div class="drawer-foot">
+      <div class="drawer-foot portal-modal-foot">
         <button id="portal-open-all-btn" type="button" class="btn btn-sm">
           <i data-lucide="external-link" class="ic-cyan"></i>
-          <span>Mở xem trên trình duyệt</span>
+          <span>Mở trình duyệt</span>
         </button>
-        <div style="display:flex;gap:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="portal-refresh-now-btn" type="button" class="btn btn-sm">
             <i data-lucide="refresh-cw" class="ic-cyan"></i>
             <span>Quét ngay</span>
@@ -1013,6 +1020,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261222e"></script>
+  <script type="module" src="./js/main.js?v=20261222f"></script>
 </body>
 </html>
