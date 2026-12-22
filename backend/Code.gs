@@ -142,6 +142,8 @@ function doPost(e) {
         return jsonResponse_(handleSaveChatSession_(payload, session.user));
       case 'delete_chat_session':
         return jsonResponse_(handleDeleteChatSession_(payload, session.user));
+      case 'change_credentials':
+        return jsonResponse_(handleChangeCredentials_(payload, session.user, payload.token));
       default:
         return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không được hỗ trợ.' });
     }
@@ -395,6 +397,69 @@ function handleLogout_(payload) {
     CacheService.getScriptCache().remove(SESSION_PREFIX + token);
   }
   return { ok: true };
+}
+
+function handleChangeCredentials_(payload, user, token) {
+  const props = PropertiesService.getScriptProperties();
+  const salt = props.getProperty('AUTH_SALT');
+  const usersJson = props.getProperty('AUTH_USERS_JSON');
+  if (!salt || !usersJson) {
+    return { ok: false, code: 'AUTH_NOT_CONFIGURED', message: 'Backend chưa cấu hình xác thực.' };
+  }
+
+  const curUser = String((user && user.username) || '').trim().toLowerCase();
+  const currentPassword = String(payload.currentPassword || '');
+  const newUsername = String(payload.newUsername || curUser).trim().toLowerCase();
+  const newPassword = String(payload.newPassword || '');
+
+  const users = JSON.parse(usersJson);
+  const record = users[curUser];
+  if (!record || !constantTimeEquals_(hashSecret_(salt, currentPassword), String(record.hash || ''))) {
+    return { ok: false, code: 'INVALID_CREDENTIALS', message: 'Mật khẩu hiện tại không đúng.' };
+  }
+
+  if (!/^[a-z0-9._-]{2,32}$/.test(newUsername)) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Tên đăng nhập mới dài 2–32 ký tự (chữ thường, số, ., _, -).' };
+  }
+  if (newPassword && newPassword.length < 4) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Mật khẩu mới phải có ít nhất 4 ký tự.' };
+  }
+  if (newUsername === curUser && !newPassword) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập tên đăng nhập mới hoặc mật khẩu mới.' };
+  }
+  if (newUsername !== curUser && users[newUsername]) {
+    return { ok: false, code: 'USERNAME_EXISTS', message: 'Tên đăng nhập "' + newUsername + '" đã tồn tại.' };
+  }
+
+  const updatedRecord = {
+    hash: newPassword ? hashSecret_(salt, newPassword) : String(record.hash || ''),
+    displayName: record.displayName || newUsername,
+    role: record.role || 'foreman',
+    updatedAt: new Date().toISOString()
+  };
+
+  if (newUsername !== curUser) {
+    delete users[curUser];
+  }
+  users[newUsername] = updatedRecord;
+  props.setProperty('AUTH_USERS_JSON', JSON.stringify(users));
+
+  const updatedUser = {
+    username: newUsername,
+    displayName: updatedRecord.displayName,
+    role: updatedRecord.role
+  };
+
+  if (token) {
+    CacheService.getScriptCache().put(
+      SESSION_PREFIX + String(token).trim(),
+      JSON.stringify({ user: updatedUser, createdAt: new Date().toISOString() }),
+      SESSION_TTL_SECONDS
+    );
+  }
+
+  appendSyncLog_('auth', 'ok', 'Đã cập nhật thông tin đăng nhập cho user: ' + newUsername);
+  return { ok: true, user: updatedUser };
 }
 
 function requireSession_(token) {

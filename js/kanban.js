@@ -134,6 +134,32 @@ function syncDueFromParts() {
   setDueDateValue(dpHasTime ? `${dpSelectedDate} ${hh}:${mm}` : dpSelectedDate);
 }
 
+function positionDatePickerPopover() {
+  const pop = document.getElementById('task-calendar-pop');
+  const trigger = document.getElementById('task-due-trigger');
+  if (!pop || !trigger) return;
+
+  const rect = trigger.getBoundingClientRect();
+  const popW = 268;
+  const estH = pop.offsetHeight || 318;
+  const pad = 10;
+
+  let left = rect.left;
+  if (left + popW > window.innerWidth - pad) {
+    left = window.innerWidth - popW - pad;
+  }
+  if (left < pad) left = pad;
+
+  let top = rect.bottom + 6;
+  if (top + estH > window.innerHeight - pad) {
+    const above = rect.top - estH - 6;
+    top = above >= pad ? above : Math.max(pad, window.innerHeight - estH - pad);
+  }
+
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
 function renderDatePicker() {
   const pop = document.getElementById('task-calendar-pop');
   if (!pop) return;
@@ -575,10 +601,18 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
     if (isHidden) {
       renderDatePicker();
       pop.classList.remove('hidden');
+      positionDatePickerPopover();
     } else {
       pop.classList.add('hidden');
     }
   });
+
+  window.addEventListener('resize', () => {
+    document.getElementById('task-calendar-pop')?.classList.add('hidden');
+  });
+  document.getElementById('task-form')?.addEventListener('scroll', () => {
+    document.getElementById('task-calendar-pop')?.classList.add('hidden');
+  }, { passive: true });
 
   document.addEventListener('click', (ev) => {
     const pop = document.getElementById('task-calendar-pop');

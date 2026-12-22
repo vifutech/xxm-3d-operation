@@ -28,13 +28,17 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import datetime as dt
+import http.cookiejar
 import http.server
+import io
 import json
 import os
 import re
 import socket
 import socketserver
+import ssl
 import struct
 import subprocess
 import sys
@@ -42,6 +46,8 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -890,8 +896,232 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
     return portal_info, inv, report_date
 
 
+_bcsx_cache: Dict[Tuple[str, int, int, str], Dict[str, Optional[float]]] = {}
+_bcsx_cache_lock = threading.Lock()
+
+
+def _bcsx_path_for_date(d: dt.date) -> Path:
+    return Path(
+        rf"Z:\PHONGBAN\XXM\Z_PUBLIC\BCSX\File báo cáo\Báo cáo ca {d.year}\báo cáo ca tháng {d.month}\BCSX ca XXM T{d.month} mới.xlsx"
+    )
+
+
+def _read_bcsx_sheet_fast(xlsx_path: Path, sheet_name: str) -> Optional[Dict[str, Optional[float]]]:
+    """Đọc siêu nhanh ô I17 & hàng 44 (C44:F44) từ file .xlsx bằng zipfile + iterparse (~0.05s)."""
+    try:
+        st = xlsx_path.stat()
+    except OSError:
+        return None
+    cache_key = (str(xlsx_path), int(st.st_mtime_ns), int(st.st_size), sheet_name)
+    with _bcsx_cache_lock:
+        if cache_key in _bcsx_cache:
+            return dict(_bcsx_cache[cache_key])
+
+    NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    targets = {"I17", "C44", "D44", "E44", "F44"}
+    vals: Dict[str, Optional[float]] = {}
+
+    with open(xlsx_path, "rb") as f:
+        raw_bytes = f.read()
+
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        wb_xml = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_xml = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rel_map = {el.attrib.get("Id"): el.attrib.get("Target") for el in rels_xml}
+        target_file = None
+        for sh in wb_xml.findall(f".//{{{NS_MAIN}}}sheet"):
+            if (sh.attrib.get("name") or "").strip() == sheet_name:
+                rid = sh.attrib.get(f"{{{NS_REL}}}id")
+                target_file = rel_map.get(rid)
+                break
+        if not target_file:
+            return None
+
+        ws_path = target_file.lstrip("/")
+        if not ws_path.startswith("xl/"):
+            ws_path = "xl/" + ws_path
+
+        with zf.open(ws_path) as wf:
+            for _, elem in ET.iterparse(wf, events=("end",)):
+                if elem.tag == f"{{{NS_MAIN}}}c":
+                    ref = elem.attrib.get("r", "")
+                    if ref in targets:
+                        v_el = elem.find(f"{{{NS_MAIN}}}v")
+                        txt = (v_el.text or "").strip() if v_el is not None else ""
+                        try:
+                            vals[ref] = float(txt) if txt != "" else None
+                        except ValueError:
+                            vals[ref] = None
+                        if len(vals) == len(targets):
+                            break
+                    elem.clear()
+
+    with _bcsx_cache_lock:
+        if len(_bcsx_cache) > 16:
+            _bcsx_cache.clear()
+        _bcsx_cache[cache_key] = dict(vals)
+    return vals
+
+
+def collect_bcsx_inventory(config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+    """Đọc Tồn Clinker (I17) & Tồn cuối Xi măng (hàng 44: C44=PCB40, D44=XCN, E44=C150, F44=Tổng) từ BCSX ca XXM."""
+    now = dt.datetime.now()
+    # Trước 07:00 sáng (vd: 06:00) -> đang xem Ca 3 của ngày hôm trước
+    target_date = (now.date() - dt.timedelta(days=1)) if now.hour < 7 else now.date()
+    inv: Dict[str, Any] = {
+        "clinkerTonCuoi": None,
+        "xmPcb40TonCuoi": None,
+        "xmXcnTonCuoi": None,
+        "xmC150TonCuoi": None,
+        "xmTongTonCuoi": None,
+    }
+    portal_info: Dict[str, Any] = {"status": "error", "note": "", "url": ""}
+    report_date = target_date.strftime("%d/%m/%Y")
+
+    def _has_any(d: Optional[Dict[str, Optional[float]]]) -> bool:
+        return bool(d) and any(d.get(k) is not None for k in ("I17", "C44", "D44", "E44", "F44"))
+
+    try:
+        used_date = target_date
+        is_fallback = False
+        xlsx_path = _bcsx_path_for_date(target_date)
+        vals = _read_bcsx_sheet_fast(xlsx_path, f"{target_date.day:02d}")
+        if not _has_any(vals):
+            prev_date = target_date - dt.timedelta(days=1)
+            prev_vals = _read_bcsx_sheet_fast(_bcsx_path_for_date(prev_date), f"{prev_date.day:02d}")
+            if _has_any(prev_vals):
+                vals = prev_vals
+                used_date = prev_date
+                is_fallback = True
+
+        if not _has_any(vals):
+            portal_info["status"] = "error"
+            portal_info["note"] = f"Không đọc được sheet {target_date.day:02d} trong BCSX ca XXM T{target_date.month}"
+            return portal_info, inv, report_date
+
+        assert vals is not None
+        report_date = used_date.strftime("%d/%m/%Y")
+        inv["clinkerTonCuoi"] = round(vals["I17"], 3) if vals.get("I17") is not None else None
+        inv["xmPcb40TonCuoi"] = round(vals["C44"], 3) if vals.get("C44") is not None else None
+        inv["xmXcnTonCuoi"] = round(vals["D44"], 3) if vals.get("D44") is not None else None
+        inv["xmC150TonCuoi"] = round(vals["E44"], 3) if vals.get("E44") is not None else None
+        if vals.get("F44") is not None:
+            inv["xmTongTonCuoi"] = round(vals["F44"], 3)
+        else:
+            parts = [inv["xmPcb40TonCuoi"], inv["xmXcnTonCuoi"], inv["xmC150TonCuoi"]]
+            non_null = [v for v in parts if v is not None]
+            if non_null:
+                inv["xmTongTonCuoi"] = round(sum(non_null), 3)
+
+        ca_note = " (Ca 3 hôm trước)" if now.hour < 7 and not is_fallback else (" (tạm)" if is_fallback else "")
+        portal_info = {
+            "status": "ok",
+            "note": f"BCSX ca XXM T{used_date.month} • Sheet {used_date.day:02d}{ca_note}",
+            "url": "",
+        }
+    except Exception as exc:
+        portal_info["status"] = "error"
+        portal_info["note"] = str(exc)[:180]
+    return portal_info, inv, report_date
+
+
+_nmbp_cookie_cache: Dict[str, Any] = {"cookie": ""}
+_nmbp_cookie_lock = threading.Lock()
+
+
+def _nmbp_login_http(config: Dict[str, Any]) -> str:
+    """Đăng nhập NMBP trực tiếp bằng HTTP POST (~0.3s) để lấy cookie phiên sống."""
+    creds = (config.get("portal_credentials") or {}).get("nmbp") or {}
+    username = str(creds.get("username") or "").strip()
+    password = str(creds.get("password") or "")
+    if not username or not password:
+        return ""
+    ctx = ssl._create_unverified_context()
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(cj),
+    )
+    login_url = "https://nmbp.vicemhatien.vn/Auth/Login?ReturnUrl=%2FDanhSach%2Findex"
+    with opener.open(login_url, timeout=8) as r:
+        html = r.read().decode("utf-8", errors="ignore")
+    m = re.search(r'name="__RequestVerificationToken"[^>]*value="([^"]+)"', html)
+    token = m.group(1) if m else ""
+    form_data = urllib.parse.urlencode({
+        "UserName": username,
+        "Password": password,
+        "RememberMe": "true",
+        "ReturnUrl": "/DanhSach/index",
+        "__RequestVerificationToken": token,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://nmbp.vicemhatien.vn/Auth/Login",
+        data=form_data,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Referer": login_url},
+        method="POST",
+    )
+    with opener.open(req, timeout=8) as resp:
+        final_url = resp.geturl() or ""
+    if "auth/login" in final_url.lower():
+        return ""
+    return "; ".join(f"{ck.name}={ck.value}" for ck in cj)
+
+
+def _nmbp_get_cookie(port: int, config: Dict[str, Any], force_refresh: bool = False) -> str:
+    with _nmbp_cookie_lock:
+        if (not force_refresh) and _nmbp_cookie_cache.get("cookie"):
+            return str(_nmbp_cookie_cache["cookie"])
+    cookie = ""
+    if not force_refresh:
+        try:
+            ws = get_tab_ws("nmbp.vicemhatien.vn", port)
+            if ws:
+                c = CDPClient(ws, timeout=5)
+                try:
+                    ck = c.call("Network.getCookies", {"urls": ["https://nmbp.vicemhatien.vn"]})
+                    cookies = ck.get("cookies", [])
+                    cookie = "; ".join(f"{x['name']}={x['value']}" for x in cookies if x.get("name"))
+                finally:
+                    c.close()
+        except Exception:
+            cookie = ""
+    if (not cookie) or force_refresh:
+        try:
+            cookie = _nmbp_login_http(config)
+        except Exception:
+            cookie = ""
+    if cookie:
+        with _nmbp_cookie_lock:
+            _nmbp_cookie_cache["cookie"] = cookie
+    return cookie
+
+
+def _nmbp_post_json(url: str, payload: Dict[str, Any], cookie: str, timeout: float = 7.0) -> Tuple[bool, Any]:
+    ctx = ssl._create_unverified_context()
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Cookie": cookie},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:
+            final_url = (r.geturl() or "").lower()
+            raw = r.read().decode("utf-8", errors="ignore")
+            if "auth/login" in final_url or not raw.strip().startswith("{"):
+                return False, "login_required"
+            return True, json.loads(raw)
+    except Exception as exc:
+        msg = str(exc)
+        if "401" in msg or "403" in msg:
+            return False, "login_required"
+        return False, msg
+
+
 def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Đọc xe chờ Tro bay (lọc chi tiết từng NPP: chỉ tính Cân lần 1 / Đã xếp lượt) & xe chờ nhận Clinker từ NMBP /DanhSach/index."""
+    """Đọc siêu nhanh (~0.5–0.8s) xe chờ Tro bay (lọc từng NPP: Cân lần 1 / Đã xếp lượt) & Clinker từ NMBP API trực tiếp."""
+    cfg = config or {}
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["nmbp"]}
     q: Dict[str, Any] = {
         "xeChoTroBay": None,
@@ -903,168 +1133,98 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         "clinkerDetail": "",
     }
 
-    ws = ensure_portal_tab_and_login("nmbp", PORTAL_URLS["nmbp"], "nmbp.vicemhatien.vn", config or {}, port)
-    if not ws:
-        portal_info["status"] = "tab_closed"
-        portal_info["note"] = "Không khởi tạo được tab ngầm NMBP"
+    list_url = "https://nmbp.vicemhatien.vn/DanhSach/PostData_ListXepTai"
+    detail_url = "https://nmbp.vicemhatien.vn/DanhSach/PostData_DanhSachChiTietXepTai"
+
+    cookie = _nmbp_get_cookie(port, cfg, force_refresh=False)
+    if not cookie:
+        portal_info["status"] = "login_required"
+        portal_info["note"] = "Chưa có phiên đăng nhập NMBP — kiểm tra tài khoản trong kết nối ngầm"
         return portal_info, q
 
-    trigger_js = r"""(() => {
-      const href = location.href || '';
-      if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
-        return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
-      }
-      if (!window.list_xt || !list_xt.$data || !Array.isArray(list_xt.$data.data)) {
-        return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
-      }
+    ok, list_data = _nmbp_post_json(list_url, {}, cookie, timeout=7.0)
+    if (not ok) and list_data == "login_required":
+        cookie = _nmbp_get_cookie(port, cfg, force_refresh=True)
+        if cookie:
+            ok, list_data = _nmbp_post_json(list_url, {}, cookie, timeout=7.0)
 
-      window.__nmbpSync = { done: false, result: null };
+    if not ok:
+        portal_info["status"] = "login_required" if list_data == "login_required" else "error"
+        portal_info["note"] = "Phiên NMBP hết hạn — kiểm tra lại tài khoản/mật khẩu" if list_data == "login_required" else str(list_data)[:180]
+        return portal_info, q
 
-      const parseVeh = (s) => {
-        const m = String(s || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
-        if (!m) return [0, 0];
-        return [parseInt(m[1], 10), parseInt(m[2], 10)];
-      };
+    all_rows = list_data.get("items") if isinstance(list_data, dict) else []
+    rows = [r for r in (all_rows or []) if isinstance(r, dict) and r.get("deleted") is not True and r.get("actived") is not False]
 
-      const fetchList = (typeof axios !== 'undefined')
-        ? axios.post('/DanhSach/PostData_ListXepTai', list_xt.$data.item || {})
-            .then(resp => {
-              const items = resp && resp.data && Array.isArray(resp.data.items) ? resp.data.items : null;
-              if (items) list_xt.$data.data = items;
-              return items || list_xt.$data.data || [];
-            })
-            .catch(() => list_xt.$data.data || [])
-        : Promise.resolve(list_xt.$data.data || []);
+    clk_ht1 = 0
+    clk_ban = 0
+    tb_rows: List[Dict[str, Any]] = []
+    for r in rows:
+        item = str(r.get("itemName") or "").upper()
+        m_veh = re.match(r"^\s*(\d+)\s*/\s*(\d+)\s*$", str(r.get("numberVehicle") or ""))
+        called, reg = (int(m_veh.group(1)), int(m_veh.group(2))) if m_veh else (0, 0)
+        wait = max(0, reg - called)
+        if "CLINKER" in item:
+            cust = str(r.get("customerNames") or "").upper()
+            codes = r.get("customerCodes") if isinstance(r.get("customerCodes"), list) else []
+            if "VICEM HÀ TIÊN" in cust or "0301446422" in codes:
+                clk_ht1 += wait
+            else:
+                clk_ban += wait
+        elif "TRO BAY" in item:
+            tb_rows.append(r)
 
-      fetchList.then((allRows) => {
-        const rows = (allRows || []).filter(r => r && r.deleted !== true && r.actived !== false);
-        let clkHt1 = 0, clkBan = 0, clkHt1Reg = 0, clkHt1Call = 0, clkBanReg = 0, clkBanCall = 0;
-        const tbRows = [];
+    npp_map: Dict[str, Dict[str, Any]] = {}
+    tb_wait = 0
+    detail_errors = 0
+    rx_exclude = re.compile(r"cân\s*lần\s*2|ra\s*cổng|hủy|huỷ|hoàn\s*thành", re.I)
+    rx_wait = re.compile(r"cân\s*lần\s*1|đã\s*xếp\s*lượt", re.I)
+    rx_cl1 = re.compile(r"cân\s*lần\s*1", re.I)
+    rx_dxl = re.compile(r"đã\s*xếp\s*lượt", re.I)
 
-        for (const r of rows) {
-          const item = String(r.itemName || '').toUpperCase();
-          const [called, reg] = parseVeh(r.numberVehicle);
-          const wait = Math.max(0, reg - called);
-          if (item.includes('CLINKER')) {
-            const cust = String(r.customerNames || '').toUpperCase();
-            const codes = Array.isArray(r.customerCodes) ? r.customerCodes : [];
-            const isHt1 = cust.includes('VICEM HÀ TIÊN') || codes.includes('0301446422');
-            if (isHt1) { clkHt1 += wait; clkHt1Call += called; clkHt1Reg += reg; }
-            else { clkBan += wait; clkBanCall += called; clkBanReg += reg; }
-          } else if (item.includes('TRO BAY')) {
-            tbRows.push(r);
-          }
-        }
+    def _fetch_detail(row: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]], bool]:
+        ok_d, data_d = _nmbp_post_json(detail_url, row, cookie, timeout=6.0)
+        if ok_d and isinstance(data_d, dict):
+            return row, list(data_d.get("items") or []), False
+        return row, [], True
 
-        const detailPromises = tbRows.map((row) =>
-          (typeof axios !== 'undefined')
-            ? axios.post('/DanhSach/PostData_DanhSachChiTietXepTai', row)
-                .then(resp => ({ row, items: (resp && resp.data && Array.isArray(resp.data.items)) ? resp.data.items : [] }))
-                .catch(() => ({ row, items: [], error: true }))
-            : Promise.resolve({ row, items: [], error: true })
-        );
+    if tb_rows:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(tb_rows))) as pool:
+            for row, items, had_err in pool.map(_fetch_detail, tb_rows):
+                if had_err:
+                    detail_errors += 1
+                    continue
+                fb_npp = str(row.get("customerNames") or "Không rõ NPP").strip()
+                for it in items:
+                    st = str(it.get("carStateName") or "").strip()
+                    st_low = st.lower()
+                    code = it.get("carState")
+                    if rx_exclude.search(st_low):
+                        continue
+                    is_wait = bool(rx_wait.search(st_low)) or (not st_low and code in (2, 7))
+                    if not is_wait:
+                        continue
+                    npp = str(it.get("customerName") or fb_npp or "Không rõ NPP").strip()
+                    if npp not in npp_map:
+                        npp_map[npp] = {"name": npp, "count": 0, "canLan1": 0, "daXepLuot": 0}
+                    npp_map[npp]["count"] += 1
+                    if rx_cl1.search(st_low) or (not st_low and code == 7):
+                        npp_map[npp]["canLan1"] += 1
+                    elif rx_dxl.search(st_low) or (not st_low and code == 2):
+                        npp_map[npp]["daXepLuot"] += 1
+                    tb_wait += 1
 
-        return Promise.all(detailPromises).then((details) => {
-          const nppMap = {};
-          let tbWait = 0;
-          let detailErrors = 0;
-
-          for (const d of details) {
-            if (d.error) detailErrors++;
-            const fallbackNpp = String((d.row && d.row.customerNames) || 'Không rõ NPP').trim();
-            for (const it of (d.items || [])) {
-              const st = String(it.carStateName || '').trim();
-              const stLow = st.toLowerCase();
-              const code = Number(it.carState);
-              if (/cân\s*lần\s*2|ra\s*cổng|hủy|huỷ|hoàn\s*thành/i.test(stLow)) {
-                continue;
-              }
-              const isWait = /cân\s*lần\s*1|đã\s*xếp\s*lượt/i.test(stLow) || (!stLow && (code === 2 || code === 7));
-              if (!isWait) continue;
-
-              const npp = String(it.customerName || fallbackNpp || 'Không rõ NPP').trim();
-              if (!nppMap[npp]) nppMap[npp] = { name: npp, count: 0, canLan1: 0, daXepLuot: 0 };
-              nppMap[npp].count += 1;
-              if (/cân\s*lần\s*1/i.test(stLow) || (!stLow && code === 7)) {
-                nppMap[npp].canLan1 += 1;
-              } else if (/đã\s*xếp\s*lượt/i.test(stLow) || (!stLow && code === 2)) {
-                nppMap[npp].daXepLuot += 1;
-              }
-              tbWait += 1;
-            }
-          }
-
-          const troBayByNpp = Object.values(nppMap).sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name, 'vi'));
-          window.__nmbpSync = {
-            done: true,
-            result: JSON.stringify({
-              status: 'ok',
-              totalRows: rows.length,
-              clkHt1, clkBan, clkHt1Call, clkHt1Reg, clkBanCall, clkBanReg,
-              tbWait,
-              tbVendors: tbRows.length,
-              detailErrors,
-              troBayByNpp
-            })
-          };
-        });
-      }).catch((err) => {
-        window.__nmbpSync = {
-          done: true,
-          result: JSON.stringify({ status: 'error', note: String(err || 'Lỗi đọc NMBP') })
-        };
-      });
-
-      return JSON.stringify({ status: 'started' });
-    })()"""
-
-    c = None
-    try:
-        c = CDPClient(ws, timeout=20)
-        raw0 = c.eval_js(trigger_js)
-        res0 = json.loads(raw0) if raw0 else {}
-        if res0.get("status") != "started":
-            portal_info["status"] = res0.get("status", "error")
-            portal_info["note"] = res0.get("note", "")
-            return portal_info, q
-
-        done = False
-        for _ in range(34):  # 34 * 0.35s ≈ 12s
-            time.sleep(0.35)
-            done = bool(c.eval_js("Boolean(window.__nmbpSync && window.__nmbpSync.done)"))
-            if done:
-                break
-        if not done:
-            portal_info["status"] = "error"
-            portal_info["note"] = "Quá thời gian đọc chi tiết NMBP (12s)"
-            return portal_info, q
-
-        raw = c.eval_js("window.__nmbpSync && window.__nmbpSync.result")
-        res = json.loads(raw) if raw else {}
-        status = res.get("status", "error")
-        portal_info["status"] = status
-        portal_info["note"] = res.get("note", "")
-        if status == "ok":
-            ht1 = int(res.get("clkHt1", 0))
-            ban = int(res.get("clkBan", 0))
-            tb_w = int(res.get("tbWait", 0))
-            tb_by_npp = list(res.get("troBayByNpp") or [])
-            q["xeChoClinker"] = ht1 + ban
-            q["clinkerHt1"] = ht1
-            q["clinkerBan"] = ban
-            q["clinkerDetail"] = f"HT1: {ht1} • Bán: {ban}"
-            q["xeChoTroBay"] = tb_w
-            q["troBayByNpp"] = tb_by_npp
-            q["troBayDetail"] = " • ".join(f"{x['name']}: {x['count']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
-            err_note = f" (lỗi {int(res['detailErrors'])} NPP)" if res.get("detailErrors") else ""
-            portal_info["note"] = f"Đọc {res.get('totalRows', 0)} dòng • Tro bay {tb_w} xe{err_note}"
-    except Exception as exc:
-        portal_info["status"] = "error"
-        portal_info["note"] = str(exc)[:180]
-    finally:
-        if c:
-            c.close()
-
+    tb_by_npp = sorted(npp_map.values(), key=lambda x: (-x["count"], x["name"]))
+    q["xeChoClinker"] = clk_ht1 + clk_ban
+    q["clinkerHt1"] = clk_ht1
+    q["clinkerBan"] = clk_ban
+    q["clinkerDetail"] = f"HT1: {clk_ht1} • Bán: {clk_ban}"
+    q["xeChoTroBay"] = tb_wait
+    q["troBayByNpp"] = tb_by_npp
+    q["troBayDetail"] = " • ".join(f"{x['name']}: {x['count']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
+    err_note = f" (lỗi {detail_errors} NPP)" if detail_errors else ""
+    portal_info["status"] = "ok"
+    portal_info["note"] = f"Đọc {len(rows)} dòng • Tro bay {tb_wait} xe{err_note}"
     return portal_info, q
 
 
@@ -1100,6 +1260,17 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         || Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
       const tagEl = document.querySelector('[data-id="tag"]');
       const oldStamp = (tagEl && tagEl.innerText ? tagEl.innerText : '').trim();
+      // QLGH tự làm mới mỗi 45s; nếu dữ liệu vừa tải <= 25s thì đọc luôn để tăng tốc
+      const tm = oldStamp.match(/Tải lúc\s*(\d{2}):(\d{2}):(\d{2})/i);
+      if (tm) {
+        const now = new Date();
+        const tagSec = parseInt(tm[1], 10) * 3600 + parseInt(tm[2], 10) * 60 + parseInt(tm[3], 10);
+        const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+        const ageSec = (nowSec - tagSec + 86400) % 86400;
+        if (ageSec >= 0 && ageSec <= 25) {
+          return JSON.stringify({ status: 'ready', oldStamp });
+        }
+      }
       if (btn) {
         try { btn.click(); } catch (e) {}
         return JSON.stringify({ status: 'reloading', oldStamp });
@@ -1175,8 +1346,8 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
             return portal_info, q
         if st0 == "reloading":
             old_stamp = str(res0.get("oldStamp") or "").strip()
-            for i in range(16):  # tối đa 8s chờ mốc "Tải lúc ..." đổi sang bản mới
-                time.sleep(0.5)
+            for i in range(16):  # tối đa ~4.8s chờ mốc "Tải lúc ..." đổi sang bản mới
+                time.sleep(0.3)
                 try:
                     cur_stamp = str(c.eval_js("(document.querySelector('[data-id=\"tag\"]')?.innerText || '').trim()") or "").strip()
                 except Exception:
@@ -1184,7 +1355,7 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
                 if old_stamp:
                     if cur_stamp and cur_stamp != old_stamp:
                         break
-                elif i >= 2 and cur_stamp:
+                elif i >= 4 and cur_stamp:
                     break
 
         raw = c.eval_js(read_js)
@@ -1222,39 +1393,40 @@ def collect_all_telemetry(config: Dict[str, Any], queues_only: bool = False) -> 
     port = int(config.get("telemetry_cdp_port", 9223))
     fb_port = int(config.get("fallback_cdp_port", 0) or 0)
 
-    if queues_only:
-        xhq_info: Dict[str, Any] = {"status": "skipped", "note": "", "url": PORTAL_URLS["xhq"]}
-        inv: Dict[str, Any] = {}
-        report_date = ""
-    else:
-        xhq_info, inv, report_date = collect_xhq_telemetry(port, config)
-    nmbp_info, q_nmbp = collect_nmbp_telemetry(port, config)
-    qlgh_info, q_qlgh = collect_qlgh_telemetry(port, config)
+    # Chạy SONG SONG BCSX (ổ Z:) + NMBP (9223) + QLGH (9223) để tối đa tốc độ nạp thực tế
+    bcsx_info: Dict[str, Any] = {"status": "skipped", "note": "", "url": ""}
+    inv: Dict[str, Any] = {}
+    report_date = ""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        fut_bcsx = None if queues_only else pool.submit(collect_bcsx_inventory, config)
+        fut_nmbp = pool.submit(collect_nmbp_telemetry, port, config)
+        fut_qlgh = pool.submit(collect_qlgh_telemetry, port, config)
 
-    # Nếu cổng trên trình duyệt ẩn chưa đăng nhập được và có fallback_cdp_port (vd: Cốc Cốc 9222 đang mở)
-    if fb_port and fb_port != port and get_cdp_tabs(fb_port):
-        fb_cfg = {**config, "headless_browser": False}
-        if (not queues_only) and xhq_info.get("status") != "ok":
-            fb_info, fb_inv, fb_date = collect_xhq_telemetry(fb_port, fb_cfg)
-            if fb_info.get("status") == "ok":
-                xhq_info, inv, report_date = fb_info, fb_inv, fb_date
-                xhq_info["note"] = f"{xhq_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
-        if nmbp_info.get("status") != "ok":
-            fb_info, fb_q = collect_nmbp_telemetry(fb_port, fb_cfg)
-            if fb_info.get("status") == "ok":
-                nmbp_info, q_nmbp = fb_info, fb_q
-                nmbp_info["note"] = f"{nmbp_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
-        if qlgh_info.get("status") != "ok":
-            fb_info, fb_q = collect_qlgh_telemetry(fb_port, fb_cfg)
-            if fb_info.get("status") == "ok":
-                qlgh_info, q_qlgh = fb_info, fb_q
-                qlgh_info["note"] = f"{qlgh_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
+        if fut_bcsx is not None:
+            bcsx_info, inv, report_date = fut_bcsx.result()
+        nmbp_info, q_nmbp = fut_nmbp.result()
+        qlgh_info, q_qlgh = fut_qlgh.result()
+
+    # Fallback sang Cốc Cốc 9222 chỉ khi tab NMBP/QLGH trên trình duyệt ẩn lỗi
+    if fb_port and fb_port != port and (nmbp_info.get("status") != "ok" or qlgh_info.get("status") != "ok"):
+        if get_cdp_tabs(fb_port):
+            fb_cfg = {**config, "headless_browser": False}
+            if nmbp_info.get("status") != "ok":
+                fb_info, fb_q = collect_nmbp_telemetry(fb_port, fb_cfg)
+                if fb_info.get("status") == "ok":
+                    nmbp_info, q_nmbp = fb_info, fb_q
+                    nmbp_info["note"] = f"{nmbp_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
+            if qlgh_info.get("status") != "ok":
+                fb_info, fb_q = collect_qlgh_telemetry(fb_port, fb_cfg)
+                if fb_info.get("status") == "ok":
+                    qlgh_info, q_qlgh = fb_info, fb_q
+                    qlgh_info["note"] = f"{qlgh_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
 
     queues = {**q_nmbp, **q_qlgh}
     synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
     mode_tag = " [queues]" if queues_only else ""
     log(
-        f"Telemetry CDP({port}){mode_tag}: XHQ={xhq_info['status']} "
+        f"Telemetry{mode_tag}: BCSX={bcsx_info['status']} "
         f"(CLK={inv.get('clinkerTonCuoi')}, PCB40={inv.get('xmPcb40TonCuoi')}, XCN={inv.get('xmXcnTonCuoi')}, C150={inv.get('xmC150TonCuoi')}) | "
         f"NMBP={nmbp_info['status']} (TB={queues.get('xeChoTroBay')}, CLK={queues.get('xeChoClinker')}) | "
         f"QLGH={qlgh_info['status']} (XM={queues.get('xeChoXiMang')})"
@@ -1263,7 +1435,8 @@ def collect_all_telemetry(config: Dict[str, Any], queues_only: bool = False) -> 
         "reportDate": report_date,
         "syncedAt": synced_at,
         "portals": {
-            "xhq": xhq_info,
+            "bcsx": bcsx_info,
+            "xhq": bcsx_info,
             "nmbp": nmbp_info,
             "qlgh": qlgh_info,
         },
@@ -1622,6 +1795,8 @@ def run_sync_cycle(
     dry_run: bool = False,
     skip_outlook: bool = False,
     queues_only: bool = False,
+    skip_telemetry: bool = False,
+    async_sheets_push: bool = False,
 ) -> Dict[str, Any]:
     with _sync_lock:
         url = str(config.get("apps_script_url", "")).strip()
@@ -1638,7 +1813,7 @@ def run_sync_cycle(
         z_files = scan_z_drive_files(config) if not skip_outlook else []
 
         telemetry: Optional[Dict[str, Any]] = None
-        if config.get("telemetry_enabled", True):
+        if (not skip_telemetry) and config.get("telemetry_enabled", True):
             telemetry = collect_all_telemetry(config, queues_only=queues_only)
 
         if dry_run:
@@ -1667,7 +1842,7 @@ def run_sync_cycle(
 
         if telemetry is not None:
             # Gộp có chọn lọc:
-            # - XHQ: khi queues_only hoặc lỗi -> giữ nguyên inventory, reportDate, portals.xhq gần nhất
+            # - BCSX: khi queues_only hoặc lỗi -> giữ nguyên inventory, reportDate, portals.bcsx gần nhất
             # - NMBP/QLGH: khi status == "ok" -> luôn ghi nhận giá trị mới nhất (kể cả 0 hoặc [])
             prev_t = state.get("last_telemetry") or {}
             prev_portals = prev_t.get("portals") or {}
@@ -1677,17 +1852,19 @@ def run_sync_cycle(
             cur_inv = telemetry.get("inventory") or {}
             cur_q = telemetry.get("queues") or {}
 
-            xhq_ok = (cur_portals.get("xhq") or {}).get("status") == "ok"
+            bcsx_ok = (cur_portals.get("bcsx") or {}).get("status") == "ok"
             if queues_only:
                 telemetry["inventory"] = dict(prev_inv)
                 if prev_t.get("reportDate"):
                     telemetry["reportDate"] = prev_t["reportDate"]
-                if prev_portals.get("xhq"):
-                    cur_portals["xhq"] = dict(prev_portals["xhq"])
+                prev_bcsx = prev_portals.get("bcsx") or prev_portals.get("xhq")
+                if prev_bcsx:
+                    cur_portals["bcsx"] = dict(prev_bcsx)
+                    cur_portals["xhq"] = dict(prev_bcsx)
             else:
                 inv_keys = ("clinkerTonCuoi", "xmPcb40TonCuoi", "xmXcnTonCuoi", "xmC150TonCuoi", "xmTongTonCuoi")
                 telemetry["inventory"] = {
-                    k: (cur_inv.get(k) if (xhq_ok or cur_inv.get(k) is not None) else prev_inv.get(k))
+                    k: (cur_inv.get(k) if (bcsx_ok or cur_inv.get(k) is not None) else prev_inv.get(k))
                     for k in inv_keys
                 }
                 if not telemetry.get("reportDate") and prev_t.get("reportDate"):
@@ -1710,11 +1887,20 @@ def run_sync_cycle(
                     merged_q[k] = cur_q.get(k)
             telemetry["queues"] = merged_q
 
-            res_t = post_to_apps_script(url, {"action": "bridge_sync_telemetry", "bridgeKey": bridge_key, "telemetry": telemetry})
-            log(f"Đồng bộ Telemetry -> Apps Script: {res_t}")
-            if res_t.get("ok"):
-                state["last_telemetry_sync"] = dt.datetime.now().isoformat()
-                state["last_telemetry"] = telemetry
+            state["last_telemetry_sync"] = dt.datetime.now().isoformat()
+            state["last_telemetry"] = telemetry
+
+            def _push_sheets(t_copy: Dict[str, Any]) -> None:
+                try:
+                    res_t = post_to_apps_script(url, {"action": "bridge_sync_telemetry", "bridgeKey": bridge_key, "telemetry": t_copy})
+                    log(f"Đồng bộ Telemetry -> Apps Script: {res_t}")
+                except Exception as exc:
+                    log(f"Lỗi đẩy Telemetry -> Apps Script: {exc}")
+
+            if async_sheets_push:
+                threading.Thread(target=_push_sheets, args=(json.loads(json.dumps(telemetry)),), daemon=True, name="PushTelemetrySheets").start()
+            else:
+                _push_sheets(telemetry)
 
         save_json(state_path, state)
         return {"ok": True, "outlook_new_count": len(new_mails), "telemetry": telemetry}
@@ -1814,7 +2000,14 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             if self.path.startswith("/api/refresh-telemetry"):
                 try:
                     mode = str(payload.get("mode") or "all").lower()
-                    res = run_sync_cycle(config, state_path, dry_run=False, skip_outlook=True, queues_only=(mode == "queues"))
+                    res = run_sync_cycle(
+                        config,
+                        state_path,
+                        dry_run=False,
+                        skip_outlook=True,
+                        queues_only=(mode == "queues"),
+                        async_sheets_push=True,
+                    )
                     self._send_json(200, {"ok": True, "telemetry": res.get("telemetry")})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
@@ -1864,26 +2057,14 @@ def main() -> int:
             dedupe_all_portals(cdp_port_cfg)
 
         def _periodic_loop() -> None:
-            tele_sec = tele_mins * 60
             mail_sec = mail_mins * 60
-            last_mail_ts = time.monotonic()
-            log(f"Luồng đồng bộ nền đã bật: XHQ/Xe chờ mỗi {tele_mins} phút (giữ phiên đăng nhập) • Mail BQD mỗi {mail_mins} phút.")
-            # Đồng bộ làm nóng dữ liệu ngay sau khi khởi động cầu nối
-            time.sleep(3)
-            try:
-                run_sync_cycle(config, args.state, dry_run=False, skip_outlook=True)
-            except Exception as exc:
-                log(f"Lỗi đồng bộ khởi động: {exc}")
+            log(f"Luồng đồng bộ nền đã bật: Mail BQD mỗi {mail_mins} phút (Tồn kho BCSX & Xe chờ nạp thời gian thực khi mở app / bấm Làm mới).")
             while True:
-                time.sleep(tele_sec)
+                time.sleep(mail_sec)
                 try:
-                    now_ts = time.monotonic()
-                    due_mail = (now_ts - last_mail_ts) >= mail_sec
-                    run_sync_cycle(config, args.state, dry_run=False, skip_outlook=(not due_mail))
-                    if due_mail:
-                        last_mail_ts = now_ts
+                    run_sync_cycle(config, args.state, dry_run=False, skip_outlook=False, skip_telemetry=True)
                 except Exception as exc:
-                    log(f"Lỗi vòng đồng bộ nền: {exc}")
+                    log(f"Lỗi đồng bộ Mail BQD định kỳ: {exc}")
 
         threading.Thread(target=_periodic_loop, daemon=True, name="PeriodicSync").start()
 

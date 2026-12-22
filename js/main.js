@@ -4,6 +4,7 @@
 
 import {
   apiBootstrap,
+  apiChangeCredentials,
   apiDeleteTask,
   apiLogin,
   apiLogout,
@@ -12,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261222g';
+} from './api.js?v=20261222h';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -156,7 +157,8 @@ function renderShiftAndCoreHud() {
   if (hClock) hClock.textContent = clock;
 
   const p = (state.telemetry && state.telemetry.portals) || {};
-  const hasWarn = ['xhq', 'nmbp', 'qlgh'].some((k) => p[k] && p[k].status && p[k].status !== 'ok' && p[k].status !== 'unknown');
+  const bcsxSt = (p.bcsx || p.xhq)?.status;
+  const hasWarn = [bcsxSt, p.nmbp?.status, p.qlgh?.status].some((st) => st && st !== 'ok' && st !== 'unknown');
   const liveDot = document.getElementById('header-live-dot');
   if (liveDot) liveDot.classList.toggle('is-warn', hasWarn);
 
@@ -183,8 +185,8 @@ function renderShiftAndCoreHud() {
     teleDetail.innerHTML = `
       <div class="stat-box" style="display:flex;flex-direction:column;gap:5px">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong style="font-size:0.84rem">Tồn cuối XHQ (${escapeHtml(t.reportDate || '--')})</strong>
-          <span class="status-pill ${p.xhq?.status === 'ok' ? 'status-fresh' : 'status-unknown'}">${portalStatusLabel(p.xhq?.status)}</span>
+          <strong style="font-size:0.84rem">Tồn kho BCSX ca XXM (${escapeHtml(t.reportDate || '--')})</strong>
+          <span class="status-pill ${(p.bcsx?.status || p.xhq?.status) === 'ok' ? 'status-fresh' : 'status-unknown'}">${portalStatusLabel(p.bcsx?.status || p.xhq?.status)}</span>
         </div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Tồn Clinker: <strong>${fmtTon(inv.clinkerTonCuoi)}</strong> tấn</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">PCB40: <strong>${fmtTon(inv.xmPcb40TonCuoi)}</strong> • XCN: <strong>${fmtTon(inv.xmXcnTonCuoi)}</strong> • C150: <strong>${fmtTon(inv.xmC150TonCuoi)}</strong></div>
@@ -228,7 +230,7 @@ function renderTelemetryPanel() {
   const p = t.portals || {};
 
   if (subEl) {
-    subEl.textContent = t.reportDate ? `Số liệu ngày ${t.reportDate}` : 'Tự cập nhật mỗi 15 phút';
+    subEl.textContent = t.reportDate ? `BCSX ngày ${t.reportDate}` : 'Tự cập nhật khi mở app / bấm Làm mới';
   }
 
   const clk = fmtTonParts(inv.clinkerTonCuoi);
@@ -338,14 +340,15 @@ function renderTelemetryPanel() {
   `;
 
   const dot = (key, label) => {
-    const st = (p[key] && p[key].status) || 'unknown';
+    const info = key === 'bcsx' ? (p.bcsx || p.xhq || {}) : (p[key] || {});
+    const st = info.status || 'unknown';
     const cls = st === 'ok' ? 'is-ok' : (st === 'unknown' ? '' : 'is-warn');
-    return `<button type="button" class="tele-dot-btn ${cls}" data-open-portal-modal="1" title="${label}: ${portalStatusLabel(st)} ${p[key]?.note ? '— ' + escapeHtml(p[key].note) : ''}"><i></i>${label}</button>`;
+    return `<button type="button" class="tele-dot-btn ${cls}" data-open-portal-modal="1" title="${label}: ${portalStatusLabel(st)} ${info.note ? '— ' + escapeHtml(info.note) : ''}"><i></i>${label}</button>`;
   };
 
   footEl.innerHTML = `
     <span>${escapeHtml(syncTimeText)}</span>
-    <span class="tele-portal-dots">${dot('xhq', 'XHQ')}${dot('nmbp', 'NMBP')}${dot('qlgh', 'QLGH')}</span>
+    <span class="tele-portal-dots">${dot('bcsx', 'BCSX')}${dot('nmbp', 'NMBP')}${dot('qlgh', 'QLGH')}</span>
   `;
 
   footEl.querySelectorAll('[data-open-portal-modal]').forEach((btn) => {
@@ -397,9 +400,16 @@ function setPortalWorkState(mode, text = '') {
 
 function summarizePortalResults(telemetry) {
   const p = (telemetry && telemetry.portals) || {};
-  const label = (k) => `${k.toUpperCase()}: ${portalStatusLabel(p[k]?.status)}`;
-  const allOk = ['xhq', 'nmbp', 'qlgh'].every((k) => p[k]?.status === 'ok');
-  return { allOk, text: [label('xhq'), label('nmbp'), label('qlgh')].join(' • ') };
+  const bcsxSt = (p.bcsx || p.xhq)?.status;
+  const allOk = [bcsxSt, p.nmbp?.status, p.qlgh?.status].every((st) => st === 'ok');
+  return {
+    allOk,
+    text: [
+      `BCSX: ${portalStatusLabel(bcsxSt)}`,
+      `NMBP: ${portalStatusLabel(p.nmbp?.status)}`,
+      `QLGH: ${portalStatusLabel(p.qlgh?.status)}`
+    ].join(' • ')
+  };
 }
 
 async function openPortalConnectModal(preserveWorkBanner = false) {
@@ -445,12 +455,28 @@ async function openPortalConnectModal(preserveWorkBanner = false) {
   const p = (state.telemetry && state.telemetry.portals) || {};
 
   if (listEl) {
+    const bcsxInfo = p.bcsx || p.xhq || {};
+    const bcsxSt = bcsxInfo.status || 'unknown';
+    const bcsxPill = bcsxSt === 'ok' ? 'status-fresh' : (bcsxSt === 'unknown' ? 'status-unknown' : 'status-stale');
+    const bcsxHtml = `
+      <div class="portal-connect-row" data-portal-row="bcsx">
+        <div class="portal-connect-top">
+          <div class="portal-connect-meta">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <strong>BCSX ca XXM (ổ Z:)</strong>
+              <span class="status-pill ${bcsxPill}">${portalStatusLabel(bcsxSt)}</span>
+            </div>
+            <span>Tự đọc ô I17 (Tồn Clinker) &amp; hàng 44 (Tồn cuối Xi măng) — không cần đăng nhập</span>
+            <span style="color:var(--text-muted);font-size:0.67rem">Trước 07:00 tự lùi sang Ca 3 ngày hôm trước${bcsxInfo.note ? ' • ' + escapeHtml(bcsxInfo.note) : ''}</span>
+          </div>
+        </div>
+      </div>
+    `;
     const portalHints = {
-      xhq: 'Xác thực NTLM/Windows (vd: DOMAIN\\user hoặc user nội bộ)',
       nmbp: 'Tự đăng nhập form /Auth/Login & giữ phiên',
       qlgh: 'Tự đăng nhập APEX & tự nhận mã ?session= mới mỗi lần mở'
     };
-    listEl.innerHTML = PORTAL_LINKS.map((item) => {
+    listEl.innerHTML = bcsxHtml + PORTAL_LINKS.map((item) => {
       const info = p[item.id] || {};
       const st = info.status || 'unknown';
       const pillCls = st === 'ok' ? 'status-fresh' : (st === 'unknown' ? 'status-unknown' : 'status-stale');
@@ -501,7 +527,7 @@ async function handleRefreshTelemetry(btnEl = null) {
       state.telemetry = res.telemetry;
       renderTelemetryPanel();
       renderShiftAndCoreHud();
-      notify('Đã quét trực tiếp XHQ / NMBP / QLGH và đồng bộ lên hệ thống.');
+      notify('Đã nạp số liệu mới nhất từ BCSX ca XXM / NMBP / QLGH.');
       return;
     }
   } catch {
@@ -846,20 +872,8 @@ async function refreshLiveQueuesOnBoot() {
   bootQueueRefreshInFlight = true;
   const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
   try {
-    const h = await localBridgeHealth();
-    if (h && h.lastTelemetry && h.lastTelemetry.syncedAt) {
-      const curMs = state.telemetry?.syncedAt ? Date.parse(state.telemetry.syncedAt) : 0;
-      const brMs = Date.parse(h.lastTelemetry.syncedAt);
-      if (!Number.isNaN(brMs) && brMs > (Number.isNaN(curMs) ? 0 : curMs)) {
-        state.telemetry = h.lastTelemetry;
-        renderTelemetryPanel();
-        renderShiftAndCoreHud();
-      }
-    }
-    if (!h || !h.ok) return;
-
     refreshIconBtn?.classList.add('is-spinning');
-    const res = await localBridgeRefreshTelemetry({ mode: 'queues' });
+    const res = await localBridgeRefreshTelemetry({ mode: 'all' });
     if (res && res.telemetry) {
       state.telemetry = res.telemetry;
       renderTelemetryPanel();
@@ -920,7 +934,11 @@ function returnToAuthGate() {
   if (clockTimer) clearInterval(clockTimer);
   document.getElementById('app-shell')?.classList.add('hidden');
   document.getElementById('auth-gate')?.classList.remove('hidden');
-  document.getElementById('login-password').value = '';
+  const uEl = document.getElementById('login-username');
+  const pEl = document.getElementById('login-password');
+  if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
+  if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
+  document.getElementById('login-submit-btn')?.classList.remove('is-racing');
   showAuthError('');
   refreshIcons();
 }
@@ -989,7 +1007,7 @@ function bindGlobalUi() {
     PORTAL_LINKS.forEach((p) => window.open(p.url, '_blank', 'noopener'));
   });
   document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async () => {
-    setPortalWorkState('working', 'Đang quét trực tiếp XHQ / NMBP / QLGH trên trình duyệt ẩn...');
+    setPortalWorkState('working', 'Đang nạp trực tiếp BCSX ca XXM / NMBP / QLGH...');
     try {
       await handleRefreshTelemetry();
       const s = summarizePortalResults(state.telemetry);
@@ -1009,7 +1027,7 @@ function bindGlobalUi() {
         password: pEl ? pEl.value : ''
       };
     });
-    setPortalWorkState('working', 'Đang lưu tài khoản cục bộ & đăng nhập ngầm cả 3 cổng...');
+    setPortalWorkState('working', 'Đang lưu tài khoản cục bộ & đăng nhập ngầm NMBP / QLGH...');
     try {
       await localBridgeSaveCredentials(creds);
       await handleRefreshTelemetry();
@@ -1180,9 +1198,72 @@ function bindGlobalUi() {
     }
   });
 
-  // Auth Gate Form
+  // Settings: Đổi tên đăng nhập & mật khẩu
+  document.getElementById('change-cred-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const curEl = document.getElementById('cred-current-password');
+    const newUserEl = document.getElementById('cred-new-username');
+    const newPassEl = document.getElementById('cred-new-password');
+    const confirmEl = document.getElementById('cred-confirm-password');
+    const saveBtn = document.getElementById('cred-save-btn');
+
+    const currentPassword = curEl ? curEl.value : '';
+    const newUsername = newUserEl ? newUserEl.value.trim().toLowerCase() : '';
+    const newPassword = newPassEl ? newPassEl.value : '';
+    const confirmPassword = confirmEl ? confirmEl.value : '';
+
+    if (!currentPassword) {
+      notify('Vui lòng nhập mật khẩu hiện tại.', 'warn');
+      return;
+    }
+    if (!newUsername && !newPassword) {
+      notify('Vui lòng nhập tên đăng nhập mới hoặc mật khẩu mới.', 'warn');
+      return;
+    }
+    if (newPassword && newPassword.length < 4) {
+      notify('Mật khẩu mới phải có ít nhất 4 ký tự.', 'warn');
+      return;
+    }
+    if (newPassword && newPassword !== confirmPassword) {
+      notify('Xác nhận mật khẩu mới không khớp.', 'error');
+      return;
+    }
+
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiChangeCredentials({ currentPassword, newUsername, newPassword });
+      if (res && res.user) {
+        saveSession(state.token, res.user);
+        syncSettingsUi();
+      }
+      if (curEl) curEl.value = '';
+      if (newUserEl) newUserEl.value = '';
+      if (newPassEl) newPassEl.value = '';
+      if (confirmEl) confirmEl.value = '';
+      const details = document.getElementById('change-cred-details');
+      if (details) details.open = false;
+      notify('Đã cập nhật tên đăng nhập / mật khẩu thành công.');
+    } catch (err) {
+      notify(err.message || 'Không đổi được thông tin đăng nhập.', 'error');
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+
+  // Auth Gate Form (chặn trình duyệt tự điền & chạy xe 1 lần trong nút đăng nhập)
   const apiUrlInput = document.getElementById('login-api-url');
   if (apiUrlInput) apiUrlInput.value = state.apiUrl;
+
+  ['login-username', 'login-password'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const unlock = () => {
+      if (el.hasAttribute('readonly')) el.removeAttribute('readonly');
+    };
+    el.addEventListener('pointerdown', unlock);
+    el.addEventListener('focus', unlock);
+    el.addEventListener('keydown', unlock);
+  });
 
   document.getElementById('login-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1199,26 +1280,25 @@ function bindGlobalUi() {
     }
 
     const btn = document.getElementById('login-submit-btn');
-    const authCard = document.querySelector('.auth-card');
     btn.disabled = true;
-    authCard?.classList.add('is-racing');
-    const startedAt = Date.now();
+    btn.classList.remove('is-racing');
+    void btn.offsetWidth; // reset animation cleanly
+    btn.classList.add('is-racing');
     try {
       saveApiUrl(apiUrl);
-      const res = await apiLogin(username, password);
-      const elapsed = Date.now() - startedAt;
-      // Giữ hiệu ứng siêu xe chạy đẹp trong ~1.85 giây dù server trả kết quả rất nhanh
-      if (elapsed < 1850) {
-        await new Promise((r) => setTimeout(r, 1850 - elapsed));
-      }
+      const [res] = await Promise.all([
+        apiLogin(username, password),
+        new Promise((r) => setTimeout(r, 1350))
+      ]);
       state.demoMode = false;
       saveSession(res.token, res.user);
       await enterAppAndLoadData();
       notify(`Xin chào ${res.user.displayName || res.user.username}!`);
     } catch (err) {
+      btn.classList.remove('is-racing');
       showAuthError(err.message || 'Đăng nhập thất bại.');
     } finally {
-      authCard?.classList.remove('is-racing');
+      btn.classList.remove('is-racing');
       btn.disabled = false;
     }
   });
@@ -1257,6 +1337,10 @@ function registerStoreListeners() {
 
 async function bootstrapApp() {
   document.documentElement.setAttribute('data-theme', state.theme);
+  const uEl = document.getElementById('login-username');
+  const pEl = document.getElementById('login-password');
+  if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
+  if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
   initVicemLogos();
   registerStoreListeners();
   bindGlobalUi();

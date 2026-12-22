@@ -199,6 +199,17 @@ export async function apiDeleteChatSession(sessionId) {
   });
 }
 
+export async function apiChangeCredentials({ currentPassword, newUsername, newPassword }) {
+  if (state.demoMode) return { ok: true, user: { ...state.user, username: newUsername || state.user?.username } };
+  return postAppsScript({
+    action: 'change_credentials',
+    token: state.token,
+    currentPassword,
+    newUsername,
+    newPassword
+  });
+}
+
 export async function apiConfirmShift3Draft({ to, cc, subject, body, confirmed, shiftDate }) {
   if (state.demoMode) {
     return {
@@ -245,7 +256,7 @@ export async function localBridgeHealth() {
 
 export async function localBridgeRefreshTelemetry(options = {}) {
   const mode = options && options.mode === 'queues' ? 'queues' : 'all';
-  const timeoutMs = mode === 'queues' ? 30000 : 60000;
+  const timeoutMs = mode === 'queues' ? 20000 : 30000;
   return fetchLocalBridge('/api/refresh-telemetry', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

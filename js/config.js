@@ -24,15 +24,9 @@ export const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8788';
 
 export const PORTAL_LINKS = [
   {
-    id: 'xhq',
-    name: 'XHQ — BC_CA_PXXM',
-    desc: 'Tồn cuối Clinker & Xi măng (PCB40, XCN, C150)',
-    url: 'https://xhq.vicemhatien.vn/indx/sv/#::HaTien1/B%25C3%25ACnh%25C2%25A0Ph%25C6%25B0%25E1%25BB%259Bc/S%25E1%25BA%25A3n%25C2%25A0Xu%25E1%25BA%25A5t/Nghi%25E1%25BB%2581n%25C2%25A0Xi/BC_CA_PXXM/~BC_CA_PXXM_Report'
-  },
-  {
     id: 'nmbp',
     name: 'NMBP — Xếp tài cân',
-    desc: 'Xe chờ Tro bay & Xe chờ nhận Clinker (HT1 / Bán)',
+    desc: 'Xe chờ Tro bay (lọc theo NPP) & Xe chờ nhận Clinker (HT1 / Bán)',
     url: 'https://nmbp.vicemhatien.vn/DanhSach/index'
   },
   {
@@ -47,7 +41,7 @@ export const DEFAULT_TELEMETRY = {
   reportDate: '',
   syncedAt: '',
   portals: {
-    xhq: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' },
+    bcsx: { status: 'unknown', note: 'Đọc từ BCSX ca XXM (ổ Z:)' },
     nmbp: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' },
     qlgh: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' }
   },
