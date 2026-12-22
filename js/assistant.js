@@ -1,18 +1,23 @@
 /**
- * VICEM 3D Operational Hub — Token-Optimized Gemini Assistant (3-Tier RAG)
- *
- * - Chế độ Gọn: mill_snapshot.md (Tầng 1) + 3–5 dòng gần nhất từ incidents_compact.jsonl (Tầng 2).
- * - Chế độ Sâu: cộng thêm tối đa 2 biên bản / mô tả ảnh trend được tick chọn (Tầng 3).
- * - Bản nháp mail chốt Ca 3 luôn có bước xác nhận của anh trước khi lưu Gmail draft.
+ * XXM 3D OPERATION — Gemini-Style Virtual Assistant (Elon Musk)
+ * - Cho phép chọn phiên bản Gemini (Flash, Pro/Neon, Flash Lite/Hydro, 2.0 Flash).
+ * - Lưu & xem lại toàn bộ các hội thoại trước đó như Gemini (localStorage + Google Sheets).
+ * - Tối ưu token RAG 3 tầng: Gọn (mill_snapshot.md + 3–5 sự cố) và Sâu (tối đa 2 biên bản).
+ * - Thực thi tác vụ AI trên Kanban bằng Prompt Skill người dùng tự thêm/sửa được.
  */
 
-import { apiAskGemini, apiConfirmShift3Draft } from './api.js';
-import { escapeHtml, estimateTokens, formatDateVn, getCurrentShiftInfo, getTodayIso } from './config.js';
-import { state } from './state.js';
+import {
+  apiAskGemini,
+  apiConfirmShift3Draft,
+  apiDeleteChatSession,
+  apiSaveChatSession
+} from './api.js';
+import { escapeHtml, estimateTokens, formatDateVn, getCurrentShiftInfo, getTodayIso, refreshIcons } from './config.js';
+import { getSkillById, saveChatSessions, saveGeminiModel, state } from './state.js';
 
 const ragState = {
   loaded: false,
-  mode: 'compact', // 'compact' | 'deep'
+  mode: 'compact',
   incidentCount: 5,
   snapshotText: '',
   incidents: [],
@@ -20,8 +25,114 @@ const ragState = {
   selectedDeepIds: new Set(),
   deepContentCache: new Map(),
   lastDraftText: '',
+  activeSessionId: null,
   messages: []
 };
+
+function createSessionId() {
+  return `CHT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+}
+
+function formatSessionTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function syncActiveSessionToStore() {
+  if (!ragState.activeSessionId || ragState.messages.length === 0) return null;
+  const firstUser = ragState.messages.find((m) => m.role === 'user');
+  const title = firstUser ? firstUser.text.replace(/^\[Tự động từ Kanban\]\s*/i, '').slice(0, 48) : 'Hội thoại mới';
+  const sessionObj = {
+    id: ragState.activeSessionId,
+    title,
+    model: state.geminiModel || 'gemini-2.5-flash',
+    messages: ragState.messages.slice(-40),
+    updatedAt: new Date().toISOString()
+  };
+
+  const list = [...state.chatSessions];
+  const idx = list.findIndex((s) => s.id === sessionObj.id);
+  if (idx >= 0) list[idx] = sessionObj;
+  else list.unshift(sessionObj);
+  list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  saveChatSessions(list);
+  renderHistoryList();
+
+  // Đồng bộ nền lên Google Sheets (không chặn UI)
+  apiSaveChatSession(sessionObj).catch(() => {});
+  return sessionObj;
+}
+
+function startNewConversation() {
+  ragState.activeSessionId = createSessionId();
+  ragState.messages = [];
+  renderHistoryList();
+  renderChatLog();
+  document.getElementById('chat-input')?.focus();
+}
+
+function loadConversation(sessionId) {
+  const s = state.chatSessions.find((c) => c.id === sessionId);
+  if (!s) return;
+  ragState.activeSessionId = s.id;
+  ragState.messages = Array.isArray(s.messages) ? s.messages.map((m) => ({ ...m })) : [];
+  if (s.model) {
+    saveGeminiModel(s.model);
+    const sel = document.getElementById('assistant-model-select');
+    if (sel) sel.value = s.model;
+  }
+  renderHistoryList();
+  renderChatLog();
+}
+
+export function renderHistoryList(notify = null) {
+  const listEl = document.getElementById('chat-history-list');
+  if (!listEl) return;
+
+  if (!state.chatSessions || state.chatSessions.length === 0) {
+    listEl.innerHTML = `<div style="font-size:0.71rem;color:var(--text-muted);padding:10px 6px;text-align:center">Chưa có hội thoại cũ</div>`;
+    return;
+  }
+
+  listEl.innerHTML = state.chatSessions.map((s) => `
+    <div class="chat-history-item ${s.id === ragState.activeSessionId ? 'is-active' : ''}" data-load-chat="${escapeHtml(s.id)}">
+      <div class="chat-history-meta">
+        <div class="chat-history-title">${escapeHtml(s.title || 'Hội thoại mới')}</div>
+        <div class="chat-history-time">${escapeHtml(formatSessionTime(s.updatedAt))}</div>
+      </div>
+      <button type="button" class="task-icon-btn js-del-chat" data-del-chat="${escapeHtml(s.id)}" title="Xóa hội thoại" style="width:20px;height:20px;flex-shrink:0">
+        <i data-lucide="trash-2" class="ic-red"></i>
+      </button>
+    </div>
+  `).join('');
+
+  listEl.querySelectorAll('[data-load-chat]').forEach((item) => {
+    item.addEventListener('click', (ev) => {
+      if (ev.target.closest('.js-del-chat')) return;
+      loadConversation(item.getAttribute('data-load-chat'));
+    });
+  });
+
+  listEl.querySelectorAll('.js-del-chat').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const id = btn.getAttribute('data-del-chat');
+      if (!id) return;
+      saveChatSessions(state.chatSessions.filter((s) => s.id !== id));
+      apiDeleteChatSession(id).catch(() => {});
+      if (ragState.activeSessionId === id) {
+        startNewConversation();
+      } else {
+        renderHistoryList(notify);
+      }
+      if (notify) notify('Đã xóa hội thoại.');
+    });
+  });
+
+  refreshIcons();
+}
 
 async function ensureRagLoaded() {
   if (ragState.loaded) return;
@@ -74,9 +185,7 @@ async function fetchDeepContent(item) {
 async function assembleContext() {
   await ensureRagLoaded();
   const parts = [];
-  if (ragState.snapshotText) {
-    parts.push(ragState.snapshotText.trim());
-  }
+  if (ragState.snapshotText) parts.push(ragState.snapshotText.trim());
   const recent = ragState.incidents.slice(-ragState.incidentCount);
   if (recent.length > 0) {
     parts.push(
@@ -84,17 +193,13 @@ async function assembleContext() {
       recent.map((r) => `- ${r.date} | ${r.shift} | ${r.unit} (${r.grade}): ${r.symptom} -> ${r.action} [${r.status}]`).join('\n')
     );
   }
-
   if (ragState.mode === 'deep' && ragState.selectedDeepIds.size > 0) {
     const selectedItems = ragState.deepManifest.filter((it) => ragState.selectedDeepIds.has(it.id)).slice(0, 2);
     for (const item of selectedItems) {
       const content = await fetchDeepContent(item);
-      if (content) {
-        parts.push(`### TÀI LIỆU SÂU: ${item.title}\n${content.trim()}`);
-      }
+      if (content) parts.push(`### TÀI LIỆU SÂU: ${item.title}\n${content.trim()}`);
     }
   }
-
   const contextText = parts.join('\n\n');
   return { contextText, tokens: estimateTokens(contextText) };
 }
@@ -102,7 +207,7 @@ async function assembleContext() {
 async function refreshTokenMeter() {
   const { tokens } = await assembleContext();
   const el = document.getElementById('rag-token-meter');
-  if (el) el.textContent = `~${tokens} token ngữ cảnh`;
+  if (el) el.textContent = `~${tokens} tok`;
 }
 
 function renderDeepList(notify) {
@@ -146,8 +251,8 @@ function renderChatLog() {
   if (ragState.messages.length === 0) {
     logEl.innerHTML = `
       <div class="chat-msg is-ai">
-        <div class="chat-msg-meta">Elon Musk • Trợ lý ảo công nghệ số</div>
-        Xin chào anh. Mặc định em chỉ nạp <strong>mill_snapshot.md</strong> + 3–5 sự cố gần nhất. Anh có thể hỏi nhanh về Loesche LM53.3, dự thảo báo cáo ca, hoặc bấm <strong>Nháp mail chốt Ca 3</strong>.
+        <div class="chat-msg-meta">Elon Musk • ${escapeHtml(state.geminiModel || 'gemini-2.5-flash')}</div>
+        Xin chào anh. Mặc định em dùng API <strong>Gemini</strong> (có thể chọn phiên bản ở góc trên). Em luôn nạp gọn <strong>mill_snapshot.md</strong> + 3–5 sự cố LM35.3 gần nhất để tiết kiệm token.
       </div>
     `;
     return;
@@ -166,11 +271,14 @@ async function sendPrompt(prompt, taskType, notify) {
   const text = String(prompt || '').trim();
   if (!text) return;
 
+  if (!ragState.activeSessionId) ragState.activeSessionId = createSessionId();
+
   const sendBtn = document.getElementById('chat-send-btn');
   const noteEl = document.getElementById('rag-status-note');
   if (sendBtn) sendBtn.disabled = true;
   if (noteEl) noteEl.textContent = 'Đang tạo phản hồi...';
 
+  const historySnapshot = ragState.messages.slice(-8).map((m) => ({ role: m.role, text: m.text }));
   ragState.messages.push({ role: 'user', text, meta: `Đốc công • ${ragState.mode === 'deep' ? 'Sâu' : 'Gọn'}` });
   renderChatLog();
 
@@ -180,23 +288,26 @@ async function sendPrompt(prompt, taskType, notify) {
       mode: ragState.mode,
       taskType,
       prompt: text,
-      context: contextText
+      context: contextText,
+      model: state.geminiModel || 'gemini-2.5-flash',
+      history: historySnapshot
     });
 
     const answer = res.answer || 'Chưa nhận được nội dung phản hồi.';
     if (taskType === 'shift3_mail') ragState.lastDraftText = answer;
 
     const usageText = res.usage && res.usage.totalTokenCount
-      ? ` • ${res.usage.totalTokenCount} tok thực tế`
-      : ` • ~${tokens} tok ngữ cảnh`;
+      ? ` • ${res.usage.totalTokenCount} tok`
+      : ` • ~${tokens} tok`;
     ragState.messages.push({
       role: 'ai',
       text: answer,
-      meta: `Elon Musk${usageText}`
+      meta: `${res.model || state.geminiModel}${usageText}`
     });
     renderChatLog();
+    syncActiveSessionToStore();
     speakIfEnabled(answer);
-    if (noteEl) noteEl.textContent = 'Đã phản hồi';
+    if (noteEl) noteEl.textContent = 'Đã lưu hội thoại';
   } catch (err) {
     ragState.messages.push({
       role: 'ai',
@@ -204,7 +315,8 @@ async function sendPrompt(prompt, taskType, notify) {
       meta: 'Thông báo lỗi'
     });
     renderChatLog();
-    if (noteEl) noteEl.textContent = 'Lỗi kết nối trợ lý';
+    syncActiveSessionToStore();
+    if (noteEl) noteEl.textContent = 'Lỗi kết nối Gemini';
     if (notify) notify(err.message, 'error');
   } finally {
     if (sendBtn) sendBtn.disabled = false;
@@ -228,8 +340,10 @@ export function speakIfEnabled(text) {
 }
 
 export function appendAssistantLog(role, text, meta) {
+  if (!ragState.activeSessionId) ragState.activeSessionId = createSessionId();
   ragState.messages.push({ role, text, meta });
   renderChatLog();
+  syncActiveSessionToStore();
 }
 
 export function submitVoiceQuery(text, notify) {
@@ -237,31 +351,40 @@ export function submitVoiceQuery(text, notify) {
 }
 
 /**
- * Tự động thực thi công việc có gán AI (Antigravity / Elon Musk)
- * khi người dùng kéo thẻ sang cột "Đang thực hiện".
+ * Thay thế các biến {{...}} trong Prompt Skill người dùng định nghĩa
  */
+function renderSkillPrompt(template, vars) {
+  return String(template || '')
+    .replace(/\{\{SHIFT\}\}/g, vars.shift)
+    .replace(/\{\{DATE\}\}/g, vars.date)
+    .replace(/\{\{TASK_TITLE\}\}/g, vars.taskTitle)
+    .replace(/\{\{TASK_DESC\}\}/g, vars.taskDesc)
+    .replace(/\{\{OPEN_TASKS\}\}/g, String(vars.openTasks));
+}
+
 export async function runAiTaskWorkflow(task, { notify, openAssistant, openShift3Confirm } = {}) {
-  const agent = task.aiAgent || 'Antigravity';
-  const action = task.aiAction || 'custom_ai';
+  const skill = getSkillById(task.aiAction) || {
+    id: task.aiAction || 'custom_ai',
+    name: 'Thực hiện tác vụ AI',
+    defaultAgent: task.aiAgent || 'Antigravity',
+    requireMailConfirm: task.aiAction === 'shift_report_mail',
+    prompt: 'Thực hiện nhiệm vụ "{{TASK_TITLE}}": {{TASK_DESC}}'
+  };
+
+  const agent = task.aiAgent || skill.defaultAgent || 'Antigravity';
   const shift = getCurrentShiftInfo(new Date(), state.shifts);
   const dateVn = formatDateVn(new Date());
   const openTasks = state.tasks.filter((t) => t.status !== 'done').length;
 
-  let taskType = 'qa';
-  let prompt = '';
-  if (action === 'shift_report_mail') {
-    taskType = 'shift3_mail';
-    prompt = `Tác vụ tự động từ Kanban "${task.title}": Hãy lập báo cáo ${shift.name} (${shift.range}) ngày ${dateVn} và soạn email gửi chốt ca. Ghi chú thêm: ${task.description || 'Không có'}. Hiện còn ${openTasks} việc mở trên Kanban.`;
-  } else if (action === 'shift_report_build') {
-    taskType = 'shift_report';
-    prompt = `Tác vụ tự động từ Kanban "${task.title}": Hãy dự thảo báo cáo ${shift.name} (${shift.range}) ngày ${dateVn}. Ghi chú: ${task.description || 'Không có'}.`;
-  } else if (action === 'mill_analysis') {
-    taskType = 'qa';
-    prompt = `Tác vụ tự động từ Kanban "${task.title}": Phân tích kỹ thuật máy nghiền Loesche LM53.3 và đề xuất checklist hành động. Mô tả: ${task.description || ''}`;
-  } else {
-    taskType = 'qa';
-    prompt = `Tác vụ tự động từ Kanban "${task.title}": Thực hiện yêu cầu sau và trả về các bước/kết quả rõ ràng: ${task.description || task.title}`;
-  }
+  const prompt = renderSkillPrompt(skill.prompt, {
+    shift: `${shift.name} (${shift.range})`,
+    date: dateVn,
+    taskTitle: task.title,
+    taskDesc: task.description || 'Không có ghi chú thêm',
+    openTasks
+  });
+
+  const taskType = skill.requireMailConfirm ? 'shift3_mail' : skill.id;
 
   try {
     const { contextText } = await assembleContext();
@@ -269,21 +392,24 @@ export async function runAiTaskWorkflow(task, { notify, openAssistant, openShift
       mode: ragState.mode,
       taskType,
       prompt,
-      context: contextText
+      context: contextText,
+      model: state.geminiModel || 'gemini-2.5-flash',
+      history: []
     });
 
     const output = res.answer || 'AI đã hoàn tất xử lý nhưng chưa trả về nội dung.';
-    ragState.lastDraftText = action === 'shift_report_mail' ? output : ragState.lastDraftText;
+    if (skill.requireMailConfirm) ragState.lastDraftText = output;
 
-    appendAssistantLog('user', `[Tự động từ Kanban] ${task.title} (gán cho ${agent})`, `Kích hoạt: Đang thực hiện`);
-    appendAssistantLog('ai', output, `${agent} • Hoàn tất tự động`);
+    if (!ragState.activeSessionId) ragState.activeSessionId = createSessionId();
+    appendAssistantLog('user', `[Tự động từ Kanban] ${task.title} • Skill: ${skill.name}`, `Gán cho ${agent}`);
+    appendAssistantLog('ai', output, `${agent} • ${skill.name}`);
     speakIfEnabled(`${agent} đã hoàn tất tác vụ ${task.title}`);
 
-    if (action === 'shift_report_mail' && typeof openShift3Confirm === 'function') {
+    if (skill.requireMailConfirm && typeof openShift3Confirm === 'function') {
       if (openAssistant) await openAssistant();
       openShift3Confirm();
     } else if (notify) {
-      notify(`${agent} đã hoàn tất "${task.title}". Bấm "Xem kết quả" hoặc mở Elon Musk để xem.`);
+      notify(`${agent} đã hoàn tất "${task.title}". Bấm icon ✨ hoặc mở Elon Musk để xem.`);
     }
 
     return { ok: true, output };
@@ -291,6 +417,175 @@ export async function runAiTaskWorkflow(task, { notify, openAssistant, openShift
     appendAssistantLog('ai', `[Lỗi AI ${agent}]: ${err.message}`, 'Cảnh báo');
     return { ok: false, output: err.message };
   }
+}
+
+export async function openAssistantDrawer() {
+  await ensureRagLoaded();
+  const sel = document.getElementById('assistant-model-select');
+  if (sel) sel.value = state.geminiModel || 'gemini-2.5-flash';
+  if (!ragState.activeSessionId) {
+    if (state.chatSessions.length > 0) loadConversation(state.chatSessions[0].id);
+    else startNewConversation();
+  } else {
+    renderHistoryList();
+    renderChatLog();
+  }
+  renderDeepList();
+  await refreshTokenMeter();
+}
+
+export function openShift3ConfirmModal(openBackdrop) {
+  const modal = document.getElementById('mail-confirm-modal');
+  if (!modal) return;
+
+  const shift = getCurrentShiftInfo(new Date(), state.shifts);
+  const dateVn = formatDateVn(new Date());
+  const defaults = (state.meta && state.meta.shift3MailDefaults) || {};
+
+  document.getElementById('mail-to').value = defaults.to || '';
+  document.getElementById('mail-cc').value = defaults.cc || '';
+  document.getElementById('mail-subject').value = `Báo cáo cuối ${shift.name} — Ngày ${dateVn}`;
+  document.getElementById('mail-body').value = ragState.lastDraftText || [
+    `Kính gửi Ban Quản đốc,`,
+    ``,
+    `Báo cáo cuối ${shift.name} (${shift.range}) ngày ${dateVn}:`,
+    `1. Khu Nghiền (Loesche LM35.3 — PC40 / PCB40): [CẦN BỔ SUNG]`,
+    `2. 4 file Excel ổ Z:: đã đối chiếu trạng thái trên hệ thống.`,
+    `3. Tồn đọng bàn giao ca sau: ${state.tasks.filter((t) => t.status !== 'done').length} mục đang mở trên Kanban.`,
+    ``,
+    `Trân trọng.`
+  ].join('\n');
+
+  const cb = document.getElementById('mail-confirm-check');
+  const submitBtn = document.getElementById('mail-confirm-submit-btn');
+  cb.checked = false;
+  submitBtn.disabled = true;
+
+  if (openBackdrop) openBackdrop();
+  modal.classList.remove('hidden');
+}
+
+export function initAssistantBindings({ notify, openBackdrop, closeModal, onOpenSkills }) {
+  const compactBtn = document.getElementById('rag-mode-compact');
+  const deepBtn = document.getElementById('rag-mode-deep');
+  const deepPanel = document.getElementById('rag-deep-panel');
+
+  document.getElementById('assistant-model-select')?.addEventListener('change', (e) => {
+    saveGeminiModel(e.target.value);
+    if (notify) notify(`Đã chuyển mô hình sang ${e.target.value}`);
+  });
+
+  document.getElementById('chat-history-toggle-btn')?.addEventListener('click', () => {
+    document.getElementById('chat-history-sidebar')?.classList.toggle('is-collapsed');
+  });
+
+  document.getElementById('chat-new-btn')?.addEventListener('click', () => {
+    startNewConversation();
+  });
+
+  document.getElementById('open-skills-btn')?.addEventListener('click', () => {
+    if (typeof onOpenSkills === 'function') onOpenSkills();
+  });
+
+  compactBtn?.addEventListener('click', async () => {
+    ragState.mode = 'compact';
+    compactBtn.classList.add('is-active');
+    deepBtn?.classList.remove('is-active');
+    deepPanel?.classList.add('hidden');
+    await refreshTokenMeter();
+  });
+
+  deepBtn?.addEventListener('click', async () => {
+    ragState.mode = 'deep';
+    deepBtn.classList.add('is-active');
+    compactBtn?.classList.remove('is-active');
+    deepPanel?.classList.remove('hidden');
+    await ensureRagLoaded();
+    renderDeepList(notify);
+    await refreshTokenMeter();
+  });
+
+  document.getElementById('rag-incident-count')?.addEventListener('change', async (e) => {
+    ragState.incidentCount = Math.min(5, Math.max(3, Number(e.target.value) || 5));
+    await refreshTokenMeter();
+  });
+
+  document.querySelectorAll('[data-quick-prompt]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const kind = btn.getAttribute('data-quick-prompt');
+      const shift = getCurrentShiftInfo(new Date(), state.shifts);
+      const openTasks = state.tasks.filter((t) => t.status !== 'done').length;
+      if (kind === 'qa') {
+        document.getElementById('chat-input').value = 'Cho tôi checklist kiểm tra nhanh khi Loesche LM35.3 tăng độ rung và dao động DP.';
+        document.getElementById('chat-input').focus();
+      } else if (kind === 'shift_report') {
+        await sendPrompt(
+          `Hãy lập dự thảo ngắn gọn báo cáo ${shift.name} (${shift.range}) ngày ${formatDateVn()}. Hiện có ${openTasks} công việc chưa hoàn thành trên Kanban. Đánh dấu [CẦN BỔ SUNG] ở các số liệu chưa có.`,
+          'shift_report',
+          notify
+        );
+      } else if (kind === 'shift3_mail') {
+        await sendPrompt(
+          `Soạn bản nháp email gửi báo cáo cuối ${shift.name} ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM35.3 — PC40/PCB40), trạng thái đối chiếu 4 file Excel ổ Z:, và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
+          'shift3_mail',
+          notify
+        );
+      }
+    });
+  });
+
+  document.getElementById('chat-send-btn')?.addEventListener('click', async () => {
+    const input = document.getElementById('chat-input');
+    const txt = input.value.trim();
+    if (!txt) return;
+    input.value = '';
+    await sendPrompt(txt, 'qa', notify);
+  });
+
+  document.getElementById('chat-input')?.addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      document.getElementById('chat-send-btn')?.click();
+    }
+  });
+
+  document.getElementById('open-shift3-confirm-btn')?.addEventListener('click', () => {
+    openShift3ConfirmModal(openBackdrop);
+  });
+
+  document.getElementById('mail-confirm-check')?.addEventListener('change', (e) => {
+    document.getElementById('mail-confirm-submit-btn').disabled = !e.target.checked;
+  });
+
+  document.getElementById('mail-copy-btn')?.addEventListener('click', async () => {
+    const body = document.getElementById('mail-body').value;
+    try {
+      await navigator.clipboard.writeText(body);
+      notify('Đã chép nội dung bản nháp.');
+    } catch {
+      notify('Không thể tự động chép. Anh chọn và chép thủ công nhé.', 'warn');
+    }
+  });
+
+  document.getElementById('mail-confirm-submit-btn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('mail-confirm-submit-btn');
+    btn.disabled = true;
+    try {
+      const res = await apiConfirmShift3Draft({
+        to: document.getElementById('mail-to').value.trim(),
+        cc: document.getElementById('mail-cc').value.trim(),
+        subject: document.getElementById('mail-subject').value.trim(),
+        body: document.getElementById('mail-body').value.trim(),
+        confirmed: true,
+        shiftDate: getTodayIso()
+      });
+      notify(res.message || 'Đã tạo bản nháp mail báo cáo cuối ca.');
+      closeModal('mail-confirm-modal');
+    } catch (err) {
+      notify(`Lỗi tạo nháp mail: ${err.message}`, 'error');
+      btn.disabled = false;
+    }
+  });
 }
 
 /* ============================================================================
@@ -400,150 +695,6 @@ export function initVoiceAssistant({ notify, onVoiceCommand }) {
       startListening();
     } else {
       stopListening();
-    }
-  });
-}
-
-export async function openAssistantDrawer() {
-  await ensureRagLoaded();
-  renderDeepList();
-  renderChatLog();
-  await refreshTokenMeter();
-}
-
-export function openShift3ConfirmModal(openBackdrop) {
-  const modal = document.getElementById('mail-confirm-modal');
-  if (!modal) return;
-
-  const shift = getCurrentShiftInfo(new Date(), state.shifts);
-  const dateVn = formatDateVn(new Date());
-  const defaults = (state.meta && state.meta.shift3MailDefaults) || {};
-
-  document.getElementById('mail-to').value = defaults.to || '';
-  document.getElementById('mail-cc').value = defaults.cc || '';
-  document.getElementById('mail-subject').value = `Báo cáo chốt Ca 3 — Ngày ${dateVn}`;
-  document.getElementById('mail-body').value = ragState.lastDraftText || [
-    `Kính gửi Ban Quản đốc,`,
-    ``,
-    `Báo cáo chốt ${shift.name} (${shift.range}) ngày ${dateVn}:`,
-    `1. Khu Nghiền (Loesche LM53.3 — PC40 / PCB40): [CẦN BỔ SUNG]`,
-    `2. 4 file Excel ổ Z:: đã đối chiếu trạng thái trên hệ thống.`,
-    `3. Tồn đọng bàn giao ca sáng: ${state.tasks.filter((t) => t.status !== 'done').length} mục đang mở trên Kanban.`,
-    ``,
-    `Trân trọng.`
-  ].join('\n');
-
-  const cb = document.getElementById('mail-confirm-check');
-  const submitBtn = document.getElementById('mail-confirm-submit-btn');
-  cb.checked = false;
-  submitBtn.disabled = true;
-
-  if (openBackdrop) openBackdrop();
-  modal.classList.remove('hidden');
-}
-
-export function initAssistantBindings({ notify, openBackdrop, closeModal }) {
-  const compactBtn = document.getElementById('rag-mode-compact');
-  const deepBtn = document.getElementById('rag-mode-deep');
-  const deepPanel = document.getElementById('rag-deep-panel');
-
-  compactBtn?.addEventListener('click', async () => {
-    ragState.mode = 'compact';
-    compactBtn.classList.add('is-active');
-    deepBtn?.classList.remove('is-active');
-    deepPanel?.classList.add('hidden');
-    await refreshTokenMeter();
-  });
-
-  deepBtn?.addEventListener('click', async () => {
-    ragState.mode = 'deep';
-    deepBtn.classList.add('is-active');
-    compactBtn?.classList.remove('is-active');
-    deepPanel?.classList.remove('hidden');
-    await ensureRagLoaded();
-    renderDeepList(notify);
-    await refreshTokenMeter();
-  });
-
-  document.getElementById('rag-incident-count')?.addEventListener('change', async (e) => {
-    ragState.incidentCount = Math.min(5, Math.max(3, Number(e.target.value) || 5));
-    await refreshTokenMeter();
-  });
-
-  document.querySelectorAll('[data-quick-prompt]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const kind = btn.getAttribute('data-quick-prompt');
-      const shift = getCurrentShiftInfo(new Date(), state.shifts);
-      const openTasks = state.tasks.filter((t) => t.status !== 'done').length;
-      if (kind === 'qa') {
-        document.getElementById('chat-input').value = 'Cho tôi checklist kiểm tra nhanh khi Loesche LM53.3 tăng độ rung và dao động DP.';
-        document.getElementById('chat-input').focus();
-      } else if (kind === 'shift_report') {
-        await sendPrompt(
-          `Hãy lập dự thảo ngắn gọn báo cáo ${shift.name} (${shift.range}) ngày ${formatDateVn()}. Hiện có ${openTasks} công việc chưa hoàn thành trên Kanban. Đánh dấu [CẦN BỔ SUNG] ở các số liệu chưa có.`,
-          'shift_report',
-          notify
-        );
-      } else if (kind === 'shift3_mail') {
-        await sendPrompt(
-          `Soạn bản nháp email chốt Ca 3 ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM53.3 — PC40/PCB40), trạng thái đối chiếu 4 file Excel ổ Z:, và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
-          'shift3_mail',
-          notify
-        );
-      }
-    });
-  });
-
-  document.getElementById('chat-send-btn')?.addEventListener('click', async () => {
-    const input = document.getElementById('chat-input');
-    const txt = input.value.trim();
-    if (!txt) return;
-    input.value = '';
-    await sendPrompt(txt, 'qa', notify);
-  });
-
-  document.getElementById('chat-input')?.addEventListener('keydown', async (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      document.getElementById('chat-send-btn')?.click();
-    }
-  });
-
-  document.getElementById('open-shift3-confirm-btn')?.addEventListener('click', () => {
-    openShift3ConfirmModal(openBackdrop);
-  });
-
-  document.getElementById('mail-confirm-check')?.addEventListener('change', (e) => {
-    document.getElementById('mail-confirm-submit-btn').disabled = !e.target.checked;
-  });
-
-  document.getElementById('mail-copy-btn')?.addEventListener('click', async () => {
-    const body = document.getElementById('mail-body').value;
-    try {
-      await navigator.clipboard.writeText(body);
-      notify('Đã chép nội dung bản nháp.');
-    } catch {
-      notify('Không thể tự động chép. Anh chọn và chép thủ công nhé.', 'warn');
-    }
-  });
-
-  document.getElementById('mail-confirm-submit-btn')?.addEventListener('click', async () => {
-    const btn = document.getElementById('mail-confirm-submit-btn');
-    btn.disabled = true;
-    try {
-      const res = await apiConfirmShift3Draft({
-        to: document.getElementById('mail-to').value.trim(),
-        cc: document.getElementById('mail-cc').value.trim(),
-        subject: document.getElementById('mail-subject').value.trim(),
-        body: document.getElementById('mail-body').value.trim(),
-        confirmed: true,
-        shiftDate: getTodayIso()
-      });
-      notify(res.message || 'Đã tạo bản nháp mail chốt Ca 3.');
-      closeModal('mail-confirm-modal');
-    } catch (err) {
-      notify(`Lỗi tạo nháp mail: ${err.message}`, 'error');
-      btn.disabled = false;
     }
   });
 }

@@ -2,21 +2,71 @@
  * XXM 3D OPERATION — 3-Column Drag & Drop Kanban + Visual Date Picker
  */
 
-import { apiDeleteTask, apiMoveTask, apiUpsertTask } from './api.js';
+import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js';
 import { KANBAN_COLUMNS, escapeHtml, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
-import { emit, getNodeById, state } from './state.js';
+import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
 let aiTriggerHandler = null;
 let aiViewResultHandler = null;
 
 function aiActionLabel(action) {
-  switch (action) {
-    case 'shift_report_mail': return 'Làm & gửi báo cáo ca';
-    case 'shift_report_build': return 'Làm báo cáo ca';
-    case 'mill_analysis': return 'Phân tích nghiền';
-    default: return 'Tự động AI';
-  }
+  const skill = getSkillById(action);
+  if (skill && skill.id === action) return skill.name;
+  return action || 'Tự động AI';
+}
+
+export function populateTaskSkillSelect() {
+  const select = document.getElementById('task-ai-action');
+  if (!select) return;
+  const prev = select.value;
+  select.innerHTML = state.aiSkills
+    .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`)
+    .join('');
+  if (prev && state.aiSkills.some((s) => s.id === prev)) select.value = prev;
+}
+
+export function openSkillModal(selectedSkillId = null, notify = null) {
+  const modal = document.getElementById('skill-modal');
+  if (!modal) return;
+  renderSkillList(selectedSkillId, notify);
+  const first = (selectedSkillId && state.aiSkills.find((s) => s.id === selectedSkillId)) || state.aiSkills[0] || null;
+  fillSkillForm(first);
+  modal.classList.remove('hidden');
+  refreshIcons();
+}
+
+function renderSkillList(activeId = null, notify = null) {
+  const listEl = document.getElementById('skill-list');
+  if (!listEl) return;
+  listEl.innerHTML = state.aiSkills.map((s) => `
+    <button type="button" class="chat-history-item ${s.id === activeId ? 'is-active' : ''}" data-pick-skill="${escapeHtml(s.id)}">
+      <div class="chat-history-meta">
+        <div class="chat-history-title">${escapeHtml(s.name)}</div>
+        <div class="chat-history-time">${escapeHtml(s.defaultAgent || 'Antigravity')}${s.requireMailConfirm ? ' • Xác nhận mail' : ''}</div>
+      </div>
+    </button>
+  `).join('');
+
+  listEl.querySelectorAll('[data-pick-skill]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-pick-skill');
+      const sk = state.aiSkills.find((s) => s.id === id);
+      if (sk) {
+        fillSkillForm(sk);
+        renderSkillList(id, notify);
+      }
+    });
+  });
+}
+
+function fillSkillForm(skill = null) {
+  document.getElementById('skill-id').value = skill ? skill.id : '';
+  document.getElementById('skill-name').value = skill ? skill.name : '';
+  document.getElementById('skill-agent').value = (skill && skill.defaultAgent) || 'Antigravity';
+  document.getElementById('skill-confirm-mail').checked = Boolean(skill && skill.requireMailConfirm);
+  document.getElementById('skill-prompt').value = skill ? skill.prompt : '';
+  document.getElementById('skill-delete-btn')?.classList.toggle('hidden', !skill || state.aiSkills.length <= 1);
 }
 
 // Trạng thái bộ chọn ngày trực quan
@@ -359,19 +409,43 @@ export function populateTaskNodeSelect() {
     .join('');
 }
 
-export function openTaskModal(task = null, defaultNodeId = null) {
+export function openTaskModal(task = null, defaultNodeId = null, lockNode = false) {
   populateTaskNodeSelect();
+  populateTaskSkillSelect();
   const modal = document.getElementById('task-modal');
   const titleEl = document.getElementById('task-modal-title');
   const delBtn = document.getElementById('task-delete-btn');
   const calPop = document.getElementById('task-calendar-pop');
+  const nodeField = document.getElementById('task-node-field');
+  const nodeStatusRow = document.getElementById('task-node-status-row');
+  const lockedBadge = document.getElementById('task-node-locked-badge');
   if (!modal) return;
+
+  const targetNodeId = task ? task.nodeId : (defaultNodeId || (state.nodes[0]?.id || 'ban-quan-doc'));
+  const shouldLock = !task && Boolean(defaultNodeId) && lockNode;
 
   document.getElementById('task-id').value = task ? task.id : '';
   document.getElementById('task-title').value = task ? task.title : '';
-  document.getElementById('task-node').value = task ? task.nodeId : (defaultNodeId || (state.nodes[0]?.id || 'ban-quan-doc'));
+  document.getElementById('task-node').value = targetNodeId;
   document.getElementById('task-status').value = task ? task.status : 'todo';
   document.getElementById('task-priority').value = task ? task.priority : 'medium';
+
+  // Khi thêm việc ngay trong 1 cụm cụ thể -> ẩn ô chọn cụm và hiểu mặc định cụm đó
+  if (nodeField) nodeField.classList.toggle('hidden', shouldLock);
+  if (nodeStatusRow) nodeStatusRow.style.gridTemplateColumns = shouldLock ? '1fr' : '';
+  if (lockedBadge) {
+    if (shouldLock) {
+      const node = getNodeById(targetNodeId);
+      lockedBadge.textContent = node ? node.name : targetNodeId;
+      lockedBadge.classList.remove('hidden');
+      if (node && node.color) {
+        lockedBadge.style.borderColor = node.color;
+        lockedBadge.style.color = node.color;
+      }
+    } else {
+      lockedBadge.classList.add('hidden');
+    }
+  }
 
   const dueIso = task ? (task.dueDate || '') : '';
   setDueDateValue(dueIso);
@@ -393,7 +467,7 @@ export function openTaskModal(task = null, defaultNodeId = null) {
   if (aiEnabledEl) aiEnabledEl.checked = hasAi;
   if (aiOptsEl) aiOptsEl.classList.toggle('hidden', !hasAi);
   document.getElementById('task-ai-agent').value = (task && task.aiAgent) || 'Antigravity';
-  document.getElementById('task-ai-action').value = (task && task.aiAction) || 'shift_report_mail';
+  document.getElementById('task-ai-action').value = (task && task.aiAction) || (state.aiSkills[0]?.id || 'shift_report_mail');
 
   if (titleEl) titleEl.textContent = task ? 'Chỉnh sửa công việc' : 'Thêm công việc mới';
   if (delBtn) delBtn.classList.toggle('hidden', !task);
@@ -446,7 +520,68 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
   document.getElementById('kanban-add-task-btn')?.addEventListener('click', () => {
     const defNode = state.kanbanFilterNode !== 'all' ? state.kanbanFilterNode : null;
     openModalBackdrop();
-    openTaskModal(null, defNode);
+    openTaskModal(null, defNode, Boolean(defNode));
+  });
+
+  document.getElementById('task-edit-skill-btn')?.addEventListener('click', () => {
+    const selectedId = document.getElementById('task-ai-action')?.value || null;
+    openSkillModal(selectedId, notify);
+  });
+
+  document.getElementById('skill-new-btn')?.addEventListener('click', () => {
+    fillSkillForm(null);
+    renderSkillList(null, notify);
+    document.getElementById('skill-name')?.focus();
+  });
+
+  document.getElementById('skill-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const id = document.getElementById('skill-id').value.trim() || `skill_${Date.now().toString(36)}`;
+    const skill = {
+      id,
+      name: document.getElementById('skill-name').value.trim(),
+      defaultAgent: document.getElementById('skill-agent').value,
+      requireMailConfirm: Boolean(document.getElementById('skill-confirm-mail').checked),
+      prompt: document.getElementById('skill-prompt').value.trim(),
+      updatedAt: new Date().toISOString()
+    };
+    if (!skill.name || !skill.prompt) return;
+
+    const btn = document.getElementById('skill-save-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiUpsertSkill(skill);
+      const saved = res.skill || skill;
+      const next = [...state.aiSkills];
+      const idx = next.findIndex((s) => s.id === saved.id);
+      if (idx >= 0) next[idx] = saved;
+      else next.push(saved);
+      saveAiSkills(next);
+      populateTaskSkillSelect();
+      document.getElementById('task-ai-action').value = saved.id;
+      renderSkillList(saved.id, notify);
+      fillSkillForm(saved);
+      notify(`Đã lưu Skill "${saved.name}".`);
+    } catch (err) {
+      notify(`Lỗi lưu Skill: ${err.message}`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById('skill-delete-btn')?.addEventListener('click', async () => {
+    const id = document.getElementById('skill-id').value.trim();
+    if (!id || state.aiSkills.length <= 1) return;
+    try {
+      await apiDeleteSkill(id);
+      saveAiSkills(state.aiSkills.filter((s) => s.id !== id));
+      populateTaskSkillSelect();
+      renderSkillList(state.aiSkills[0]?.id || null, notify);
+      fillSkillForm(state.aiSkills[0] || null);
+      notify('Đã xóa Skill.');
+    } catch (err) {
+      notify(`Lỗi xóa Skill: ${err.message}`, 'error');
+    }
   });
 
   document.getElementById('task-form')?.addEventListener('submit', async (ev) => {

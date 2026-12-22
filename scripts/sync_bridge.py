@@ -40,6 +40,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import re
+import subprocess
 import urllib.request
 try:
     import requests
@@ -146,11 +148,144 @@ def resolve_outlook_folder(namespace: Any, folder_path: List[str]) -> Optional[A
     return current
 
 
+def clean_mail_subject(subject: str) -> str:
+    s = re.sub(r"^(?:\s*(?:re|fw|fwd)\s*:\s*)+", "", subject or "", flags=re.I)
+    return re.sub(r"\s+", " ", s).strip()[:120]
+
+
+def summarize_mail_body(body: str, max_len: int = 240) -> str:
+    """Loại bỏ chữ ký, lời chào, tiêu đề chuyển tiếp và gom thành 1–2 câu ngắn gọn."""
+    if not body:
+        return ""
+    text = body.replace("\r\n", "\n").replace("\r", "\n")
+    # Cắt bỏ đoạn header chuyển tiếp / reply phía dưới nếu phía trên đã có lời dặn chính
+    split_markers = (
+        "bắt đầu thư được chuyển tiếp",
+        "from:",
+        "được gửi từ iphone",
+        "sent from my",
+        "trân trọng",
+        "brs.",
+    )
+    lines = []
+    for raw in text.split("\n"):
+        ln = raw.strip()
+        if not ln:
+            continue
+        low = ln.lower()
+        if any(m in low for m in split_markers) and lines:
+            break
+        if low.startswith(("kính gửi", "thưa ", "gửi các anh", "fyi", "đến:", "cc:", "từ:", "chủ đề:", "ngày:")):
+            continue
+        if ln.startswith("---") or ln.startswith("___"):
+            break
+        lines.append(ln)
+    summary = " ".join(lines)
+    summary = re.sub(r"\s+", " ", summary).strip()
+    if not summary:
+        summary = re.sub(r"\s+", " ", text).strip()
+    return summary[:max_len] + ("..." if len(summary) > max_len else "")
+
+
+def scan_outlook_via_powershell(
+    config: Dict[str, Any],
+    seen_ids: Set[str],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Fallback quét Outlook Desktop bằng PowerShell COM (không cần cài pywin32)."""
+    folders_cfg = config.get("outlook_folders", [])
+    rules = config.get("node_keyword_rules", [])
+    lookback_days = int(config.get("lookback_days", 7))
+    cutoff_str = (dt.datetime.now() - dt.timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+
+    collected: List[Dict[str, Any]] = []
+    new_entry_ids: List[str] = []
+
+    for fcfg in folders_cfg:
+        label = fcfg.get("name", "Quan ly")
+        fpath = fcfg.get("folder_path", [])
+        default_node = fcfg.get("default_node_id", "ban-quan-doc")
+        if not fpath:
+            continue
+        store_name = str(fpath[0]).replace("'", "''")
+        folder_name = str(fpath[-1]).replace("'", "''")
+
+        ps = f"""
+$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$o = New-Object -ComObject Outlook.Application
+$ns = $o.GetNamespace('MAPI')
+$store = $ns.Stores | Where-Object {{ $_.DisplayName -eq '{store_name}' }} | Select-Object -First 1
+if (-not $store) {{ '[]'; exit 0 }}
+$f = $store.GetRootFolder().Folders.Item('{folder_name}')
+$items = $f.Items
+$items.Sort('[ReceivedTime]', $true)
+$cutoff = [datetime]'{cutoff_str}'
+$res = @()
+$cnt = 0
+foreach ($m in $items) {{
+  if ($cnt -ge 60) {{ break }}
+  $cnt++
+  if ($m.Class -ne 43) {{ continue }}
+  if ($m.ReceivedTime -lt $cutoff) {{ break }}
+  $b = ([string]($m.Body)) -replace "`r`n", "`n"
+  $take = [Math]::Min($b.Length, 1200)
+  $res += [pscustomobject]@{{
+    entryId = [string]$m.EntryID
+    subject = [string]$m.Subject
+    sender = [string]$m.SenderName
+    receivedAt = $m.ReceivedTime.ToString('yyyy-MM-ddTHH:mm:ss+07:00')
+    body = $b.Substring(0, $take)
+  }}
+}}
+$res | ConvertTo-Json -Compress -Depth 3
+"""
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=45,
+            )
+            raw = (proc.stdout or "").strip()
+            if not raw:
+                continue
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            for it in parsed:
+                eid = str(it.get("entryId", "")).strip()
+                if not eid or eid in seen_ids:
+                    continue
+                subj = clean_mail_subject(str(it.get("subject", "")))
+                if not subj:
+                    continue
+                snippet = summarize_mail_body(str(it.get("body", "")))
+                node_id = infer_node_id(subj, snippet, default_node, rules)
+                priority = "high" if any(k in subj.lower() for k in ("khẩn", "gấp", "sự cố", "dừng máy", "mất an toàn", "2027")) else "medium"
+                collected.append({
+                    "entryId": eid,
+                    "subject": subj,
+                    "sender": str(it.get("sender", "")).strip(),
+                    "snippet": snippet,
+                    "receivedAt": str(it.get("receivedAt", dt.datetime.now().isoformat())),
+                    "folderName": label,
+                    "nodeId": node_id,
+                    "priority": priority,
+                    "dueDate": "",
+                })
+                new_entry_ids.append(eid)
+        except Exception as exc:
+            log(f"Lỗi quét PowerShell Outlook '{label}': {exc}")
+
+    log(f"Phát hiện {len(collected)} mail mới qua PowerShell Outlook COM.")
+    return collected, new_entry_ids
+
+
 def scan_outlook_folders(
     config: Dict[str, Any],
     seen_ids: Set[str],
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Quét 2 thư mục Outlook Desktop của 2 anh quản lý qua COM."""
+    """Quét 2 thư mục Outlook Desktop của 2 anh quản lý qua COM (tự fallback PowerShell nếu thiếu pywin32)."""
     folders_cfg = config.get("outlook_folders", [])
     rules = config.get("node_keyword_rules", [])
     lookback_days = int(config.get("lookback_days", 7))
@@ -159,8 +294,8 @@ def scan_outlook_folders(
     try:
         import win32com.client  # type: ignore
     except ImportError:
-        log("Cảnh báo: chưa cài pywin32 hoặc không chạy trên Windows — bỏ qua quét Outlook.")
-        return [], []
+        log("Chưa cài pywin32 — dùng PowerShell Outlook COM fallback...")
+        return scan_outlook_via_powershell(config, seen_ids)
 
     try:
         outlook = win32com.client.Dispatch("Outlook.Application")

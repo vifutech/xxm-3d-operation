@@ -500,12 +500,14 @@ export class VicemScene3D {
 
     this.ringYaw = Math.PI * 0.25;
     this.targetRingYaw = this.ringYaw;
-    this.cameraDistance = 24.5;
-    this.targetCameraDistance = 24.5;
+    this.cameraDistance = 35;
+    this.targetCameraDistance = 35;
     this.cameraPitchRad = THREE.MathUtils.degToRad(this.cameraPitchDeg);
     this.targetPitchRad = this.cameraPitchRad;
     this.leftInset = 0;
     this.targetLeftInset = 0;
+    this.topInset = 82;
+    this.userZoomed = false;
 
     this.isDragging = false;
     this.dragMoved = false;
@@ -661,15 +663,15 @@ export class VicemScene3D {
     const palette = isLight ? paletteLight : paletteDark;
 
     for (let i = 0; i < count; i++) {
-      // Đặt xa ở nền trời phía sau để không cắt ngang màn hình gây rối
-      const r = 46 + Math.random() * 34;
+      // Đặt xa ở nền trời phía sau để sao tròn mịn, không to thô
+      const r = 58 + Math.random() * 36;
       const armAngle = ((i % arms) / arms) * Math.PI * 2;
       const spin = r * 0.065;
       const scatter = (Math.random() - 0.5) * 0.75;
       const a = armAngle + spin + scatter;
 
       pos[i * 3] = Math.cos(a) * r;
-      pos[i * 3 + 1] = 10 + Math.random() * 36;
+      pos[i * 3 + 1] = 10 + Math.random() * 38;
       pos[i * 3 + 2] = Math.sin(a) * r - 12;
 
       const c = palette[i % palette.length];
@@ -685,10 +687,10 @@ export class VicemScene3D {
     const mat = new THREE.PointsMaterial({
       map: this.sphereStarTex,
       alphaTest: 0.02,
-      size: isLight ? 1.15 : 1.05,
+      size: isLight ? 0.62 : 0.55,
       vertexColors: true,
       transparent: true,
-      opacity: isLight ? 0.58 : 0.76,
+      opacity: isLight ? 0.55 : 0.72,
       depthWrite: false,
       fog: false
     });
@@ -956,6 +958,7 @@ export class VicemScene3D {
   }
 
   resetView() {
+    this.userZoomed = false;
     this.targetRingYaw = Math.PI * 0.25;
     this.targetCameraDistance = this._computeIdealDistance(this.nodes.length);
     this.targetPitchRad = THREE.MathUtils.degToRad(this.cameraPitchDeg);
@@ -969,7 +972,34 @@ export class VicemScene3D {
   }
 
   _computeIdealDistance(count) {
-    return Math.max(23.5, this._computeRadius(count) * 2.18 + 2.4);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const availW = Math.max(320, w - this.targetLeftInset);
+    const availH = Math.max(320, h - this.topInset - 44);
+    const fill = 0.8; // Chiếm ~80% vùng hiển thị trống ở giữa
+
+    const ringR = this._computeRadius(Math.max(count, 1));
+    // Bán kính bao gồm cả bệ đỡ, trụ cao và nhãn 2D
+    const sceneHalfW = ringR + 2.9;
+    const sceneHalfH = ringR * Math.sin(THREE.MathUtils.degToRad(this.cameraPitchDeg)) + 3.2;
+
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * (w / Math.max(1, h)));
+
+    const availRatioW = availW / Math.max(1, w);
+    const availRatioH = availH / Math.max(1, h);
+
+    const distForH = sceneHalfH / (Math.tan(vFov / 2) * availRatioH * fill);
+    const distForW = sceneHalfW / (Math.tan(hFov / 2) * availRatioW * fill);
+
+    return THREE.MathUtils.clamp(Math.max(distForH, distForW), 28, 56);
+  }
+
+  _fitToViewport(immediate = false) {
+    if (this.userZoomed) return;
+    const d = this._computeIdealDistance(this.nodes.length);
+    this.targetCameraDistance = d;
+    if (immediate) this.cameraDistance = d;
   }
 
   /**
@@ -1685,10 +1715,11 @@ export class VicemScene3D {
 
     this._onWheel = (e) => {
       e.preventDefault();
+      this.userZoomed = true;
       this.targetCameraDistance = THREE.MathUtils.clamp(
-        this.targetCameraDistance + e.deltaY * 0.015,
-        12,
-        46
+        this.targetCameraDistance + e.deltaY * 0.018,
+        14,
+        58
       );
     };
 
@@ -1733,16 +1764,22 @@ export class VicemScene3D {
 
   setLeftInset(px) {
     this.targetLeftInset = Math.max(0, Number(px) || 0);
+    if (this.leftInset === 0 && this.targetLeftInset > 0) {
+      // Lần đầu mở app: áp dụng ngay để không bị giật khung hình từ lệch sang giữa
+      this.leftInset = this.targetLeftInset;
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this._applyCameraFrustum(w, h);
+    }
+    this._fitToViewport(false);
   }
 
   _applyCameraFrustum(w, h) {
     if (!w || !h) return;
-    if (this.leftInset > 0.5) {
-      // Dịch tâm hiển thị 3D vào đúng giữa khoảng trống từ mép ngoài sidebar đến mép phải màn hình
-      this.camera.setViewOffset(w, h, -this.leftInset * 0.5, 0, w, h);
-    } else {
-      this.camera.clearViewOffset();
-    }
+    // Căn chính giữa cả ngang (mép ngoài sidebar -> mép phải) và dọc (dưới header -> trên thanh gợi ý đáy)
+    const offsetX = this.leftInset > 0.5 ? -this.leftInset * 0.5 : 0;
+    const offsetY = -(this.topInset - 36) * 0.5;
+    this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
     this.camera.updateProjectionMatrix();
   }
 
@@ -1751,6 +1788,7 @@ export class VicemScene3D {
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
     this._applyCameraFrustum(w, h);
+    this._fitToViewport(false);
     this.renderer.setSize(w, h);
   }
 
@@ -1813,10 +1851,10 @@ export class VicemScene3D {
     this.carouselGroup.rotation.y = this.ringYaw;
     this.camera.position.set(
       0,
-      Math.sin(this.cameraPitchRad) * this.cameraDistance + 1.4,
+      Math.sin(this.cameraPitchRad) * this.cameraDistance + 0.55,
       Math.cos(this.cameraPitchRad) * this.cameraDistance
     );
-    this.camera.lookAt(0, 1.45, 0);
+    this.camera.lookAt(0, 0.55, 0);
 
     // Xoay nhẹ trụ kính trung tâm & vương miện năng lượng
     if (this.coreCylinder) {

@@ -2,7 +2,7 @@
  * VICEM 3D Operational Hub — Central Reactive Store
  */
 
-import { DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js';
+import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js';
 
 function readJsonStorage(key, fallback) {
   try {
@@ -27,6 +27,9 @@ export const state = {
   tasks: [],
   zFiles: [...DEFAULT_Z_FILES],
   kpiItems: [],
+  aiSkills: readJsonStorage(STORAGE_KEYS.AI_SKILLS, null) || DEFAULT_AI_SKILLS.map((s) => ({ ...s })),
+  chatSessions: readJsonStorage(STORAGE_KEYS.CHAT_SESSIONS, []),
+  geminiModel: localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || 'gemini-2.5-flash',
   meta: {
     geminiConfigured: false,
     shift3MailDefaults: { to: '', cc: '' }
@@ -67,6 +70,26 @@ export function saveSettings(partial) {
   state.settings = { ...state.settings, ...partial };
   localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(state.settings));
   emit('settings');
+}
+
+export function saveAiSkills(skills) {
+  state.aiSkills = Array.isArray(skills) ? skills : [];
+  localStorage.setItem(STORAGE_KEYS.AI_SKILLS, JSON.stringify(state.aiSkills));
+  emit('skills');
+}
+
+export function getSkillById(skillId) {
+  return state.aiSkills.find((s) => s.id === skillId) || state.aiSkills[0] || null;
+}
+
+export function saveChatSessions(sessions) {
+  state.chatSessions = Array.isArray(sessions) ? sessions.slice(0, 60) : [];
+  localStorage.setItem(STORAGE_KEYS.CHAT_SESSIONS, JSON.stringify(state.chatSessions));
+}
+
+export function saveGeminiModel(modelId) {
+  state.geminiModel = String(modelId || 'gemini-2.5-flash').trim();
+  localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, state.geminiModel);
 }
 
 export function saveApiUrl(url) {

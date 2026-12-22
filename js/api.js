@@ -141,12 +141,12 @@ export async function apiUpdateKpiItem(patch) {
   });
 }
 
-export async function apiAskGemini({ mode, taskType, prompt, context }) {
+export async function apiAskGemini({ mode, taskType, prompt, context, model, history }) {
   if (state.demoMode) {
     await new Promise((r) => setTimeout(r, 420));
     return {
       ok: true,
-      model: 'demo-template',
+      model: model || 'gemini-2.5-flash',
       usage: null,
       answer: buildDemoAssistantReply(taskType, prompt, mode)
     };
@@ -157,7 +157,45 @@ export async function apiAskGemini({ mode, taskType, prompt, context }) {
     mode,
     taskType,
     prompt,
-    context
+    context,
+    model,
+    history
+  });
+}
+
+export async function apiUpsertSkill(skill) {
+  if (state.demoMode) return { ok: true, skill };
+  return postAppsScript({
+    action: 'upsert_skill',
+    token: state.token,
+    skill
+  });
+}
+
+export async function apiDeleteSkill(skillId) {
+  if (state.demoMode) return { ok: true, deletedId: skillId };
+  return postAppsScript({
+    action: 'delete_skill',
+    token: state.token,
+    skillId
+  });
+}
+
+export async function apiSaveChatSession(session) {
+  if (state.demoMode) return { ok: true, session };
+  return postAppsScript({
+    action: 'save_chat_session',
+    token: state.token,
+    session
+  });
+}
+
+export async function apiDeleteChatSession(sessionId) {
+  if (state.demoMode) return { ok: true, deletedId: sessionId };
+  return postAppsScript({
+    action: 'delete_chat_session',
+    token: state.token,
+    sessionId
   });
 }
 

@@ -24,6 +24,7 @@ import {
 import {
   initKanbanBindings,
   moveTaskWithSync,
+  openSkillModal,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
@@ -35,7 +36,9 @@ import {
   getNodeById,
   getNodeStats,
   loadSavedSession,
+  saveAiSkills,
   saveApiUrl,
+  saveChatSessions,
   saveSession,
   saveSettings,
   saveTheme,
@@ -64,6 +67,7 @@ const OVERLAY_IDS = [
   'kanban-drawer',
   'assistant-drawer',
   'task-modal',
+  'skill-modal',
   'mail-confirm-modal',
   'settings-modal'
 ];
@@ -475,6 +479,8 @@ async function enterAppAndLoadData() {
   state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
   if (Array.isArray(data.zFiles) && data.zFiles.length > 0) state.zFiles = data.zFiles;
   state.kpiItems = Array.isArray(data.kpiItems) ? data.kpiItems : [];
+  if (Array.isArray(data.skills) && data.skills.length > 0) saveAiSkills(data.skills);
+  if (Array.isArray(data.chatSessions) && data.chatSessions.length > 0) saveChatSessions(data.chatSessions);
   if (data.meta) state.meta = data.meta;
   if (data.user) state.user = data.user;
 
@@ -567,7 +573,7 @@ function bindGlobalUi() {
     openOverlay('kanban-drawer', true);
   });
   document.getElementById('node-add-task-btn')?.addEventListener('click', () => {
-    openTaskModal(null, state.selectedNodeId);
+    openTaskModal(null, state.selectedNodeId, Boolean(state.selectedNodeId));
     updateBackdrop();
   });
 
@@ -645,7 +651,11 @@ function bindGlobalUi() {
   initAssistantBindings({
     notify,
     openBackdrop: updateBackdrop,
-    closeModal: closeOverlay
+    closeModal: closeOverlay,
+    onOpenSkills: () => {
+      openSkillModal(null, notify);
+      updateBackdrop();
+    }
   });
   initVoiceAssistant({
     notify,

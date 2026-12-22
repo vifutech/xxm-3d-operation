@@ -2542,6 +2542,150 @@ textarea {
   animation: pulseDot 1s infinite;
 }
 
+/* ============================================================================
+ * 9. GEMINI-STYLE ASSISTANT DRAWER + HISTORY SIDEBAR + SKILL MANAGER
+ * ============================================================================ */
+.drawer.is-assistant-gemini {
+  width: min(820px, calc(100vw - 24px));
+}
+
+.assistant-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chat-history-sidebar {
+  width: 214px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--divider);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.chat-history-sidebar.is-collapsed {
+  display: none;
+}
+
+.chat-history-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 2px;
+}
+
+.chat-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.chat-history-item:hover {
+  background: var(--glass-bg-hover);
+  border-color: var(--divider);
+}
+
+.chat-history-item.is-active {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.chat-history-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-history-title {
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-history-time {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.assistant-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rag-details {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--divider);
+  background: var(--surface-subtle);
+  padding: 7px 10px;
+}
+
+.rag-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-secondary);
+}
+
+.skill-layout {
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  gap: 14px;
+  min-height: 320px;
+}
+
+.skill-list-pane {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--divider);
+  padding-right: 12px;
+}
+
+.skill-editor-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+@media (max-width: 720px) {
+  .chat-history-sidebar {
+    display: none;
+  }
+  .skill-layout {
+    grid-template-columns: 1fr;
+  }
+  .skill-list-pane {
+    border-right: none;
+    border-bottom: 1px solid var(--divider);
+    padding-right: 0;
+    padding-bottom: 10px;
+  }
+}
+
 /* Responsive */
 @media (max-width: 960px) {
   .brand-sub,

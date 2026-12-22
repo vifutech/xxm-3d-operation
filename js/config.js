@@ -7,8 +7,72 @@ export const STORAGE_KEYS = {
   THEME: 'vicem_hub_theme',
   SETTINGS: 'vicem_hub_settings',
   API_URL: 'vicem_hub_api_url',
-  SESSION: 'vicem_hub_session'
+  SESSION: 'vicem_hub_session',
+  AI_SKILLS: 'vicem_hub_ai_skills',
+  CHAT_SESSIONS: 'vicem_hub_chat_sessions',
+  GEMINI_MODEL: 'vicem_hub_gemini_model'
 };
+
+export const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Mặc định)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Neon • Chuyên sâu)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Hydro • Nhẹ)' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' }
+];
+
+export const DEFAULT_AI_SKILLS = [
+  {
+    id: 'shift_report_mail',
+    name: 'Gửi báo cáo cuối ca',
+    defaultAgent: 'Antigravity',
+    requireMailConfirm: true,
+    prompt: [
+      'Vai trò: Trợ lý điều hành ca sản xuất xi măng VICEM (Loesche LM35.3 — PC40 / PCB40).',
+      'Mục tiêu: Lập báo cáo tổng kết cuối {{SHIFT}} ngày {{DATE}} và soạn bản nháp email chốt ca súc tích, chuyên nghiệp.',
+      'Yêu cầu định dạng:',
+      '1. Tiêu đề email rõ ngày và ca.',
+      '2. Tóm tắt tình hình Khu Nghiền (Loesche LM35.3), mác sản xuất, độ mịn R0.09/Blaine, rung động/DP (ghi [CẦN BỔ SUNG] nếu thiếu số liệu).',
+      '3. Tình trạng 4 file báo cáo ổ Z: và danh sách công việc tồn đọng bàn giao ca sau (hiện có {{OPEN_TASKS}} việc mở).',
+      '4. Ghi chú từ thẻ công việc "{{TASK_TITLE}}": {{TASK_DESC}}'
+    ].join('\n')
+  },
+  {
+    id: 'shift_report_build',
+    name: 'Làm báo cáo ca',
+    defaultAgent: 'Antigravity',
+    requireMailConfirm: false,
+    prompt: [
+      'Vai trò: Trợ lý tổng hợp số liệu ca sản xuất xi măng VICEM (Loesche LM35.3).',
+      'Mục tiêu: Tạo bản dự thảo báo cáo {{SHIFT}} ngày {{DATE}} ngắn gọn bằng gạch đầu dòng để đốc công rà soát.',
+      'Ngữ cảnh công việc: "{{TASK_TITLE}}" — {{TASK_DESC}}.',
+      'Lưu ý: Không bịa số đo; phần nào thiếu số liệu đánh dấu [CẦN BỔ SUNG]. Hiện còn {{OPEN_TASKS}} việc mở trên Kanban.'
+    ].join('\n')
+  },
+  {
+    id: 'mill_analysis',
+    name: 'Phân tích kỹ thuật nghiền',
+    defaultAgent: 'Elon Musk',
+    requireMailConfirm: false,
+    prompt: [
+      'Vai trò: Chuyên gia vận hành máy nghiền đứng Loesche LM35.3 (PC40 / PCB40).',
+      'Yêu cầu: Phân tích nguyên nhân khả dĩ và đề xuất checklist kiểm tra theo thứ tự ưu tiên cho vấn đề: "{{TASK_TITLE}}".',
+      'Chi tiết ghi nhận: {{TASK_DESC}}.',
+      'Ưu tiên câu trả lời ngắn gọn, thực chiến, tham chiếu ngưỡng an toàn trong mill_snapshot.md.'
+    ].join('\n')
+  },
+  {
+    id: 'custom_ai',
+    name: 'Thực hiện theo mô tả việc',
+    defaultAgent: 'Elon Musk',
+    requireMailConfirm: false,
+    prompt: [
+      'Vai trò: Trợ lý ảo điều hành xưởng xi măng VICEM ({{SHIFT}} ngày {{DATE}}).',
+      'Nhiệm vụ từ thẻ Kanban: "{{TASK_TITLE}}".',
+      'Hướng dẫn chi tiết: {{TASK_DESC}}.',
+      'Hãy trả lời rõ ràng, có thể áp dụng ngay bằng tiếng Việt.'
+    ].join('\n')
+  }
+];
 
 export const DEFAULT_SETTINGS = {
   autoRotate: false,

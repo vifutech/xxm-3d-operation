@@ -28,8 +28,17 @@ const SHEETS = {
   ZFILES: 'TRANG_THAI_FILE_Z',
   KPI: 'KPI_CUOI_THANG',
   SHIFT3_MAIL: 'LICH_SU_MAIL_CA3',
-  SYNC_LOG: 'NHAT_KY_DONG_BO'
+  SYNC_LOG: 'NHAT_KY_DONG_BO',
+  SKILLS: 'SKILL_AI',
+  CHATS: 'LICH_SU_HOI_THOAI'
 };
+
+const ALLOWED_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash'
+];
 
 const VALID_STATUSES = ['todo', 'in_progress', 'done'];
 const VALID_PRIORITIES = ['low', 'medium', 'high'];
@@ -118,6 +127,14 @@ function doPost(e) {
         return jsonResponse_(handleGeminiAssist_(payload, session.user));
       case 'confirm_shift3_draft':
         return jsonResponse_(handleConfirmShift3Draft_(payload, session.user));
+      case 'upsert_skill':
+        return jsonResponse_(handleUpsertSkill_(payload, session.user));
+      case 'delete_skill':
+        return jsonResponse_(handleDeleteSkill_(payload, session.user));
+      case 'save_chat_session':
+        return jsonResponse_(handleSaveChatSession_(payload, session.user));
+      case 'delete_chat_session':
+        return jsonResponse_(handleDeleteChatSession_(payload, session.user));
       default:
         return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không được hỗ trợ.' });
     }
@@ -416,6 +433,8 @@ function handleBootstrap_(user) {
   const tasks = readTasks_(ss);
   const zFiles = readZFiles_(ss);
   const kpiItems = readKpiItems_(ss);
+  const skills = readSkills_(ss);
+  const chatSessions = readChatSessions_(ss);
 
   const props = PropertiesService.getScriptProperties();
   return {
@@ -425,6 +444,8 @@ function handleBootstrap_(user) {
     tasks: tasks,
     zFiles: zFiles,
     kpiItems: kpiItems,
+    skills: skills,
+    chatSessions: chatSessions,
     meta: {
       serverTime: new Date().toISOString(),
       timezone: Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh',
@@ -679,41 +700,50 @@ function handleGeminiAssist_(payload, user) {
     };
   }
 
-  const model = String(props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+  const defaultModel = String(props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+  const reqModel = String(payload.model || '').trim();
+  const model = ALLOWED_GEMINI_MODELS.indexOf(reqModel) >= 0 ? reqModel : defaultModel;
   const mode = String(payload.mode || 'compact') === 'deep' ? 'deep' : 'compact';
   const taskType = String(payload.taskType || 'qa').trim();
   const prompt = String(payload.prompt || '').trim();
   const contextText = String(payload.context || '').slice(0, mode === 'deep' ? 16000 : 5000);
+  const history = Array.isArray(payload.history) ? payload.history.slice(-10) : [];
 
   if (!prompt) {
     return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập nội dung cần hỏi.' };
   }
 
   const systemInstruction = [
-    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM53.3 — PC40 / PCB40).',
+    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM35.3 — PC40 / PCB40).',
     'Trả lời ngắn gọn, rõ ràng, thực dụng bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
     'Không bịa số liệu đo không có trong ngữ cảnh; nếu thiếu số liệu, đánh dấu [CẦN BỔ SUNG].',
     'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu (có đính kèm giới hạn)' : 'Gọn (tiết kiệm token)') + '.',
     'Loại tác vụ: ' + taskType + '.'
   ].join('\n');
 
+  const contents = [];
+  history.forEach(function (msg) {
+    const role = msg && msg.role === 'ai' ? 'model' : 'user';
+    const text = String((msg && msg.text) || '').trim().slice(0, 2400);
+    if (text) contents.push({ role: role, parts: [{ text: text }] });
+  });
+  contents.push({
+    role: 'user',
+    parts: [
+      {
+        text: (contextText ? '### NGỮ CẢNH KỸ THUẬT\n' + contextText + '\n\n' : '') +
+          '### YÊU CẦU TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
+      }
+    ]
+  });
+
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   const requestBody = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: (contextText ? '### NGỮ CẢNH KỸ THUẬT\n' + contextText + '\n\n' : '') +
-              '### YÊU CẦU TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
-          }
-        ]
-      }
-    ],
+    contents: contents,
     generationConfig: {
       temperature: 0.3,
-      maxOutputTokens: mode === 'deep' ? 1400 : 900
+      maxOutputTokens: mode === 'deep' ? 1600 : 1000
     }
   };
 
@@ -1043,4 +1073,153 @@ function errorResponse_(err) {
     code: 'SERVER_ERROR',
     message: err && err.message ? err.message : String(err)
   };
+}
+
+/* ============================================================================
+ * 8. QUẢN LÝ SKILL AI & LỊCH SỬ HỘI THOẠI GEMINI
+ * ============================================================================ */
+
+function readSkills_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.SKILLS);
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['id', 'name', 'default_agent', 'require_mail_confirm', 'prompt', 'updated_at', 'updated_by']);
+    return [];
+  }
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const rows = sheet.getRange(2, 1, lastRow - 1, 7).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(function (r) {
+      return {
+        id: String(r[0]).trim(),
+        name: String(r[1] || r[0]).trim(),
+        defaultAgent: String(r[2] || 'Antigravity').trim(),
+        requireMailConfirm: r[3] === true || String(r[3]).toLowerCase() === 'true',
+        prompt: String(r[4] || '').trim(),
+        updatedAt: normalizeDateTimeCell_(r[5]),
+        updatedBy: String(r[6] || '').trim()
+      };
+    });
+}
+
+function handleUpsertSkill_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.SKILLS);
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(['id', 'name', 'default_agent', 'require_mail_confirm', 'prompt', 'updated_at', 'updated_by']);
+    }
+    const input = payload.skill || {};
+    const name = String(input.name || '').trim();
+    const prompt = String(input.prompt || '').trim();
+    if (!name || !prompt) {
+      return { ok: false, code: 'INVALID_INPUT', message: 'Tên skill và nội dung prompt không được để trống.' };
+    }
+    const id = String(input.id || ('skill_' + Utilities.getUuid().slice(0, 8))).trim();
+    const defaultAgent = String(input.defaultAgent || 'Antigravity').trim();
+    const requireMailConfirm = Boolean(input.requireMailConfirm);
+    const now = new Date().toISOString();
+    const rowData = [id, name, defaultAgent, requireMailConfirm, prompt.slice(0, 6000), now, user.username];
+
+    const rowIdx = findRowByColumnValue_(sheet, 1, id);
+    if (rowIdx > 0) sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+    else sheet.appendRow(rowData);
+
+    return {
+      ok: true,
+      skill: { id: id, name: name, defaultAgent: defaultAgent, requireMailConfirm: requireMailConfirm, prompt: prompt, updatedAt: now, updatedBy: user.username }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleDeleteSkill_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const skillId = String(payload.skillId || '').trim();
+    if (!skillId) return { ok: false, code: 'INVALID_INPUT', message: 'Thiếu skillId.' };
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.SKILLS);
+    const rowIdx = findRowByColumnValue_(sheet, 1, skillId);
+    if (rowIdx > 0) sheet.deleteRow(rowIdx);
+    return { ok: true, deletedId: skillId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readChatSessions_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.CHATS);
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['id', 'title', 'model', 'messages_json', 'updated_at', 'updated_by']);
+    return [];
+  }
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+  const rows = sheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  return rows
+    .filter(function (r) { return String(r[0] || '').trim() !== ''; })
+    .map(function (r) {
+      let messages = [];
+      try { messages = r[3] ? JSON.parse(String(r[3])) : []; } catch (_) { messages = []; }
+      return {
+        id: String(r[0]).trim(),
+        title: String(r[1] || 'Hội thoại mới').trim(),
+        model: String(r[2] || 'gemini-2.5-flash').trim(),
+        messages: Array.isArray(messages) ? messages : [],
+        updatedAt: normalizeDateTimeCell_(r[4]),
+        updatedBy: String(r[5] || '').trim()
+      };
+    })
+    .sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); })
+    .slice(0, 50);
+}
+
+function handleSaveChatSession_(payload, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.CHATS);
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(['id', 'title', 'model', 'messages_json', 'updated_at', 'updated_by']);
+    }
+    const s = payload.session || {};
+    const id = String(s.id || ('CHT-' + Utilities.getUuid().slice(0, 8).toUpperCase())).trim();
+    const title = String(s.title || 'Hội thoại mới').trim().slice(0, 120);
+    const model = String(s.model || 'gemini-2.5-flash').trim();
+    const msgs = Array.isArray(s.messages) ? s.messages.slice(-40) : [];
+    const jsonStr = JSON.stringify(msgs).slice(0, 45000);
+    const now = new Date().toISOString();
+    const rowData = [id, title, model, jsonStr, now, user.username];
+
+    const rowIdx = findRowByColumnValue_(sheet, 1, id);
+    if (rowIdx > 0) sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+    else sheet.appendRow(rowData);
+
+    return { ok: true, session: { id: id, title: title, model: model, messages: msgs, updatedAt: now, updatedBy: user.username } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleDeleteChatSession_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sessionId = String(payload.sessionId || '').trim();
+    if (!sessionId) return { ok: false, code: 'INVALID_INPUT', message: 'Thiếu sessionId.' };
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.CHATS);
+    const rowIdx = findRowByColumnValue_(sheet, 1, sessionId);
+    if (rowIdx > 0) sheet.deleteRow(rowIdx);
+    return { ok: true, deletedId: sessionId };
+  } finally {
+    lock.releaseLock();
+  }
 }

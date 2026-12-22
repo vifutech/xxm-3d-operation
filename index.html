@@ -501,94 +501,123 @@
   </section>
 
   <!-- ===================================================================== -->
-  <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK TỐI ƯU TOKEN                           -->
+  <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK (GIAO DIỆN GEMINI + LỊCH SỬ HỘI THOẠI) -->
   <!-- ===================================================================== -->
-  <section id="assistant-drawer" class="drawer is-assistant glass-strong hidden" aria-label="Trợ lý ảo Elon Musk">
+  <section id="assistant-drawer" class="drawer is-assistant-gemini glass-strong hidden" aria-label="Trợ lý ảo Elon Musk">
     <div class="drawer-head">
-      <div style="display:flex;align-items:center;gap:12px">
-        <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" />
-        <div>
-          <h2><span>Elon Musk</span></h2>
-          <p class="drawer-sub">Trợ lý ảo công nghệ số • RAG 3 tầng tối ưu token</p>
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <button id="chat-history-toggle-btn" type="button" class="btn btn-icon btn-sm" title="Ẩn/hiện lịch sử hội thoại">
+          <i data-lucide="panel-left" class="ic-cyan"></i>
+        </button>
+        <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" style="width:38px;height:38px" />
+        <div style="min-width:0">
+          <h2 style="font-size:0.98rem"><span>Elon Musk</span></h2>
+          <p class="drawer-sub" style="font-size:0.71rem">API Gemini • RAG 3 tầng tối ưu token</p>
         </div>
       </div>
-      <button type="button" class="btn btn-icon btn-ghost" data-close="assistant-drawer" title="Đóng">
-        <i data-lucide="x" class="ic-red"></i>
-      </button>
-    </div>
-    <div class="drawer-body">
-      <div class="rag-box">
-        <div class="rag-row">
-          <div class="segmented" role="group" aria-label="Chế độ nạp ngữ cảnh">
-            <button id="rag-mode-compact" type="button" class="is-active">Gọn (Tiết kiệm)</button>
-            <button id="rag-mode-deep" type="button">Sâu (Chọn 1–2 file)</button>
-          </div>
-          <span id="rag-token-meter" class="token-meter">~0 token ngữ cảnh</span>
-        </div>
-
-        <div class="rag-row" style="font-size:0.76rem;color:var(--text-secondary)">
-          <span>Luôn nạp: <code>mill_snapshot.md</code> +</span>
-          <label style="display:inline-flex;align-items:center;gap:6px">
-            <select id="rag-incident-count" class="select" style="width:auto;padding:4px 8px;font-size:0.75rem">
-              <option value="3">3 sự cố gần nhất</option>
-              <option value="4">4 sự cố gần nhất</option>
-              <option value="5" selected>5 sự cố gần nhất</option>
-            </select>
-          </label>
-        </div>
-
-        <div id="rag-deep-panel" class="hidden">
-          <div style="font-size:0.74rem;color:var(--text-muted);margin-bottom:6px">
-            Chọn tối đa <strong>2</strong> biên bản / mô tả ảnh trend để đính kèm:
-          </div>
-          <div id="rag-deep-list" class="deep-list"></div>
-        </div>
-      </div>
-
-      <div class="quick-actions">
-        <button type="button" class="btn btn-sm" data-quick-prompt="qa">
-          <i data-lucide="wrench" class="ic-green"></i>
-          <span>Hỏi đáp máy nghiền</span>
+      <div style="display:flex;align-items:center;gap:7px;flex-shrink:0">
+        <select id="assistant-model-select" class="select" style="width:auto;padding:5px 9px;font-size:0.75rem" title="Chọn phiên bản mô hình Gemini">
+          <option value="gemini-2.5-flash">Gemini 2.5 Flash (Mặc định)</option>
+          <option value="gemini-2.5-pro">Gemini 2.5 Pro (Neon)</option>
+          <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (Hydro)</option>
+          <option value="gemini-2.0-flash">Gemini 2.0 Flash (Ổn định)</option>
+        </select>
+        <button id="open-skills-btn" type="button" class="btn btn-sm" title="Quản lý Skill & Prompt cho tác vụ AI">
+          <i data-lucide="wand-sparkles" class="ic-purple"></i>
+          <span class="btn-label-hide-sm">Skills</span>
         </button>
-        <button type="button" class="btn btn-sm" data-quick-prompt="shift_report">
-          <i data-lucide="file-spreadsheet" class="ic-cyan"></i>
-          <span>Dự thảo báo cáo ca</span>
-        </button>
-        <button type="button" class="btn btn-sm btn-amber" data-quick-prompt="shift3_mail">
-          <i data-lucide="mail" class="ic-yellow"></i>
-          <span>Nháp mail chốt Ca 3</span>
-        </button>
-      </div>
-
-      <div id="chat-log" class="chat-log"></div>
-
-      <div class="chat-composer">
-        <textarea id="chat-input" class="textarea" rows="2" placeholder="Nhập câu hỏi kỹ thuật, dự thảo báo cáo ca, hoặc bấm micro nói lệnh..."></textarea>
-        <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Ra lệnh bằng giọng nói">
-          <i data-lucide="mic" class="ic-cyan"></i>
-        </button>
-        <button id="chat-send-btn" type="button" class="btn btn-primary" style="height:44px">
-          <i data-lucide="send"></i>
-          <span>Gửi</span>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="assistant-drawer" title="Đóng">
+          <i data-lucide="x" class="ic-red"></i>
         </button>
       </div>
     </div>
-    <div class="drawer-foot">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <span id="rag-status-note" style="font-size:0.72rem;color:var(--text-muted)">Sẵn sàng</span>
-        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer">
-          <input id="chat-tts-toggle" type="checkbox" />
-          <span>Đọc trả lời</span>
-        </label>
-        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer" title="Nghe nền từ khóa gọi 'Elon Musk' (tùy trình duyệt)">
-          <input id="chat-wake-toggle" type="checkbox" />
-          <span>Gọi rảnh tay</span>
-        </label>
+
+    <div class="assistant-shell">
+      <!-- Cột lịch sử hội thoại kiểu Gemini -->
+      <aside id="chat-history-sidebar" class="chat-history-sidebar">
+        <button id="chat-new-btn" type="button" class="btn btn-sm btn-primary" style="width:100%">
+          <i data-lucide="square-pen"></i>
+          <span>Hội thoại mới</span>
+        </button>
+        <div class="sidebar-label" style="margin-top:4px">Gần đây</div>
+        <div id="chat-history-list" class="chat-history-list"></div>
+      </aside>
+
+      <!-- Khung chat chính -->
+      <div class="assistant-main">
+        <div class="drawer-body" style="gap:10px;padding:12px 14px">
+          <details class="rag-details">
+            <summary class="rag-summary">
+              <span>Ngữ cảnh RAG 3 tầng</span>
+              <span id="rag-token-meter" class="token-meter">~0 token ngữ cảnh</span>
+            </summary>
+            <div class="rag-box" style="margin-top:8px">
+              <div class="rag-row">
+                <div class="segmented" role="group" aria-label="Chế độ nạp ngữ cảnh">
+                  <button id="rag-mode-compact" type="button" class="is-active">Gọn (Tiết kiệm)</button>
+                  <button id="rag-mode-deep" type="button">Sâu (Chọn 1–2 file)</button>
+                </div>
+                <select id="rag-incident-count" class="select" style="width:auto;padding:4px 8px;font-size:0.75rem">
+                  <option value="3">3 sự cố gần nhất</option>
+                  <option value="4">4 sự cố gần nhất</option>
+                  <option value="5" selected>5 sự cố gần nhất</option>
+                </select>
+              </div>
+              <div id="rag-deep-panel" class="hidden">
+                <div style="font-size:0.73rem;color:var(--text-muted);margin-bottom:5px">
+                  Chọn tối đa <strong>2</strong> biên bản / mô tả ảnh trend để đính kèm:
+                </div>
+                <div id="rag-deep-list" class="deep-list"></div>
+              </div>
+            </div>
+          </details>
+
+          <div class="quick-actions">
+            <button type="button" class="btn btn-sm" data-quick-prompt="qa">
+              <i data-lucide="wrench" class="ic-green"></i>
+              <span>Hỏi đáp máy nghiền</span>
+            </button>
+            <button type="button" class="btn btn-sm" data-quick-prompt="shift_report">
+              <i data-lucide="file-spreadsheet" class="ic-cyan"></i>
+              <span>Dự thảo báo cáo ca</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-amber" data-quick-prompt="shift3_mail">
+              <i data-lucide="mail" class="ic-yellow"></i>
+              <span>Gửi báo cáo cuối ca</span>
+            </button>
+          </div>
+
+          <div id="chat-log" class="chat-log"></div>
+
+          <div class="chat-composer">
+            <textarea id="chat-input" class="textarea" rows="2" placeholder="Hỏi Gemini về LM35.3, dự thảo báo cáo ca, hoặc bấm micro nói lệnh..."></textarea>
+            <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Ra lệnh bằng giọng nói">
+              <i data-lucide="mic" class="ic-cyan"></i>
+            </button>
+            <button id="chat-send-btn" type="button" class="btn btn-primary" style="height:44px">
+              <i data-lucide="send"></i>
+              <span>Gửi</span>
+            </button>
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span id="rag-status-note" style="font-size:0.72rem;color:var(--text-muted)">Sẵn sàng</span>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer">
+              <input id="chat-tts-toggle" type="checkbox" />
+              <span>Đọc trả lời</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer" title="Nghe nền từ khóa gọi 'Elon Musk'">
+              <input id="chat-wake-toggle" type="checkbox" />
+              <span>Gọi rảnh tay</span>
+            </label>
+          </div>
+          <button id="open-shift3-confirm-btn" type="button" class="btn btn-sm btn-amber">
+            <i data-lucide="check-check"></i>
+            <span>Xác nhận gửi báo cáo cuối ca</span>
+          </button>
+        </div>
       </div>
-      <button id="open-shift3-confirm-btn" type="button" class="btn btn-sm btn-amber">
-        <i data-lucide="check-check"></i>
-        <span>Xác nhận nháp mail Ca 3</span>
-      </button>
     </div>
   </section>
 
@@ -598,19 +627,22 @@
   <div id="task-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card glass-strong">
       <div class="drawer-head">
-        <h2 id="task-modal-title">Thêm công việc mới</h2>
+        <h2 style="gap:9px">
+          <span id="task-modal-title">Thêm công việc mới</span>
+          <span id="task-node-locked-badge" class="tag hidden"></span>
+        </h2>
         <button type="button" class="btn btn-icon btn-ghost" data-close="task-modal">
-          <i data-lucide="x"></i>
+          <i data-lucide="x" class="ic-red"></i>
         </button>
       </div>
       <form id="task-form" class="drawer-body">
         <input id="task-id" type="hidden" />
         <div class="field">
           <label for="task-title">Tiêu đề công việc *</label>
-          <input id="task-title" class="input" required placeholder="Ví dụ: Kiểm tra độ rung LM53.3 đầu ca..." />
+          <input id="task-title" class="input" required placeholder="Ví dụ: Kiểm tra độ rung LM35.3 đầu ca..." />
         </div>
-        <div class="form-grid-2">
-          <div class="field">
+        <div id="task-node-status-row" class="form-grid-2">
+          <div id="task-node-field" class="field">
             <label for="task-node">Thuộc cụm</label>
             <select id="task-node" class="select"></select>
           </div>
@@ -677,13 +709,14 @@
               </select>
             </div>
             <div class="field">
-              <label for="task-ai-action">Tác vụ tự động</label>
-              <select id="task-ai-action" class="select">
-                <option value="shift_report_mail">Làm &amp; soạn gửi báo cáo ca</option>
-                <option value="shift_report_build">Làm báo cáo ca</option>
-                <option value="mill_analysis">Phân tích kỹ thuật nghiền</option>
-                <option value="custom_ai">Thực hiện theo mô tả việc</option>
-              </select>
+              <label for="task-ai-action" style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                <span>Tác vụ tự động (Skill)</span>
+                <button id="task-edit-skill-btn" type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:0.7rem" title="Thêm / sửa Prompt Skill">
+                  <i data-lucide="wand-sparkles" class="ic-purple"></i>
+                  <span>Sửa Skill</span>
+                </button>
+              </label>
+              <select id="task-ai-action" class="select"></select>
             </div>
           </div>
         </div>
@@ -695,6 +728,65 @@
         <div style="display:flex;gap:8px;margin-left:auto">
           <button type="button" class="btn btn-sm" data-close="task-modal">Hủy</button>
           <button id="task-save-btn" type="submit" form="task-form" class="btn btn-sm btn-primary">Lưu công việc</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 7B. MODAL: QUẢN LÝ SKILL & PROMPT CHO TÁC VỤ AI                       -->
+  <!-- ===================================================================== -->
+  <div id="skill-modal" class="modal hidden" role="dialog" aria-modal="true" style="z-index:68">
+    <div class="modal-card is-lg glass-strong">
+      <div class="drawer-head">
+        <h2><i data-lucide="wand-sparkles" class="ic-purple"></i><span>Quản lý Skill &amp; Prompt AI</span></h2>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="skill-modal">
+          <i data-lucide="x" class="ic-red"></i>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="skill-layout">
+          <div class="skill-list-pane">
+            <button id="skill-new-btn" type="button" class="btn btn-sm btn-primary" style="width:100%">
+              <i data-lucide="plus"></i>
+              <span>Thêm Skill mới</span>
+            </button>
+            <div id="skill-list" class="chat-history-list" style="margin-top:8px"></div>
+          </div>
+          <form id="skill-form" class="skill-editor-pane">
+            <input id="skill-id" type="hidden" />
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="skill-name">Tên Skill *</label>
+                <input id="skill-name" class="input" required placeholder="Ví dụ: Gửi báo cáo cuối ca" />
+              </div>
+              <div class="field">
+                <label for="skill-agent">AI mặc định</label>
+                <select id="skill-agent" class="select">
+                  <option value="Antigravity">Antigravity</option>
+                  <option value="Elon Musk">Elon Musk</option>
+                </select>
+              </div>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.8rem;cursor:pointer">
+              <input id="skill-confirm-mail" type="checkbox" />
+              <span>Mở hộp thoại xác nhận gửi email sau khi AI soạn xong</span>
+            </label>
+            <div class="field" style="flex:1">
+              <label for="skill-prompt">Prompt hướng dẫn Skill *</label>
+              <textarea id="skill-prompt" class="textarea" rows="8" required placeholder="Nhập hướng dẫn chi tiết cho AI. Có thể dùng biến: {{SHIFT}}, {{DATE}}, {{TASK_TITLE}}, {{TASK_DESC}}, {{OPEN_TASKS}}"></textarea>
+              <span style="font-size:0.69rem;color:var(--text-muted)">Biến hỗ trợ: <code>{{SHIFT}}</code>, <code>{{DATE}}</code>, <code>{{TASK_TITLE}}</code>, <code>{{TASK_DESC}}</code>, <code>{{OPEN_TASKS}}</code></span>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button id="skill-delete-btn" type="button" class="btn btn-icon btn-danger hidden" title="Xóa Skill">
+          <i data-lucide="trash-2"></i>
+        </button>
+        <div style="display:flex;gap:8px;margin-left:auto">
+          <button type="button" class="btn btn-sm" data-close="skill-modal">Đóng</button>
+          <button id="skill-save-btn" type="submit" form="skill-form" class="btn btn-sm btn-primary">Lưu Skill</button>
         </div>
       </div>
     </div>
