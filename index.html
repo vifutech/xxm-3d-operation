@@ -404,46 +404,26 @@
   <!-- ===================================================================== -->
   <section id="node-drawer" class="drawer glass-strong hidden" aria-label="Chi tiết cụm">
     <div class="drawer-head">
-      <div>
-        <h2 id="node-drawer-title">Cụm vận hành</h2>
-        <p id="node-drawer-sub" class="drawer-sub"></p>
+      <h2 style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+        <span id="node-drawer-swatch" class="node-swatch" style="width:10px;height:10px"></span>
+        <span id="node-drawer-title">Cụm vận hành</span>
+      </h2>
+      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+        <button id="node-open-kanban-btn" type="button" class="btn btn-icon btn-sm" title="Mở Kanban lọc cụm">
+          <i data-lucide="layout-dashboard" class="ic-cyan"></i>
+        </button>
+        <button id="node-add-task-btn" type="button" class="btn btn-sm btn-primary">
+          <i data-lucide="plus"></i>
+          <span>Thêm việc</span>
+        </button>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="node-drawer" title="Đóng">
+          <i data-lucide="x" class="ic-red"></i>
+        </button>
       </div>
-      <button type="button" class="btn btn-icon btn-ghost" data-close="node-drawer" title="Đóng">
-        <i data-lucide="x"></i>
-      </button>
     </div>
     <div class="drawer-body">
-      <div class="stats-row">
-        <div class="stat-box">
-          <div class="stat-label">Đã làm / Tổng</div>
-          <div id="node-stat-ratio" class="stat-val">0/0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Đang xử lý</div>
-          <div id="node-stat-progress" class="stat-val">0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Trễ hạn</div>
-          <div id="node-stat-overdue" class="stat-val" style="color: var(--accent-amber)">0</div>
-        </div>
-      </div>
-
-      <div>
-        <div style="font-size:0.78rem;font-weight:700;margin-bottom:6px;color:var(--text-secondary)">Trọng tâm cụm</div>
-        <ul id="node-highlights" class="highlight-list"></ul>
-      </div>
-
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <div style="font-size:0.84rem;font-weight:700">Công việc thuộc cụm</div>
-        <div style="display:flex;gap:6px">
-          <button id="node-open-kanban-btn" type="button" class="btn btn-sm">Mở Kanban lọc cụm</button>
-          <button id="node-add-task-btn" type="button" class="btn btn-sm btn-primary">
-            <i data-lucide="plus"></i>
-            <span>Thêm việc</span>
-          </button>
-        </div>
-      </div>
-      <div id="node-task-list" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div id="node-drawer-stats" class="node-stats-strip"></div>
+      <div id="node-task-list" style="display:flex;flex-direction:column;gap:7px"></div>
     </div>
   </section>
 
@@ -480,7 +460,7 @@
   <section id="kanban-drawer" class="drawer is-wide glass-strong hidden" aria-label="Bảng Kanban 3 cột">
     <div class="drawer-head">
       <div>
-        <h2><i data-lucide="layout-dashboard" class="ic-cyan"></i><span>Quản lý công việc 2 chiều</span></h2>
+        <h2><i data-lucide="layout-dashboard" class="ic-cyan"></i><span>Công việc</span></h2>
         <p class="drawer-sub">Kéo-thả giữa 3 cột để thay đổi trạng thái công việc</p>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
@@ -618,10 +598,7 @@
   <div id="task-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card glass-strong">
       <div class="drawer-head">
-        <div>
-          <h2 id="task-modal-title">Thêm công việc mới</h2>
-          <p class="drawer-sub">Nhập nhanh công việc từ Zalo, Mail hoặc phát sinh trực ca</p>
-        </div>
+        <h2 id="task-modal-title">Thêm công việc mới</h2>
         <button type="button" class="btn btn-icon btn-ghost" data-close="task-modal">
           <i data-lucide="x"></i>
         </button>

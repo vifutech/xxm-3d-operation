@@ -1367,14 +1367,74 @@ textarea {
   font-weight: 700;
 }
 
-.highlight-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
+.node-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.node-stat-pill {
+  padding: 8px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--divider);
+  background: var(--surface-subtle);
+  cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  align-items: center;
+  gap: 2px;
+  transition: transform 0.14s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.node-stat-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--glass-border-strong);
+}
+
+.node-stat-pill.is-active {
+  box-shadow: 0 0 0 2px var(--accent-cyan);
+  border-color: var(--accent-cyan);
+}
+
+.node-stat-pill .ns-num {
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.node-stat-pill .ns-lbl {
+  font-size: 0.64rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.node-stat-pill.is-todo { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.36); }
+.node-stat-pill.is-progress { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.38); }
+.node-stat-pill.is-done { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.38); }
+.node-stat-pill.is-overdue { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.42); }
+
+[data-theme='light'] .node-stat-pill.is-todo { background: #fee2e2; }
+[data-theme='light'] .node-stat-pill.is-progress { background: #dbeafe; }
+[data-theme='light'] .node-stat-pill.is-done { background: #dcfce7; }
+[data-theme='light'] .node-stat-pill.is-overdue { background: #fef3c7; }
+
+.task-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 3px;
+}
+
+.task-card-foot .task-card-tags {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-card-foot .task-card-actions {
+  border-top: none;
+  padding-top: 0;
+  flex-shrink: 0;
 }
 
 /* ============================================================================

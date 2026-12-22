@@ -177,19 +177,23 @@ export function renderKanbanBoard(onMoveToast) {
       const nextCol = colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1].id : null;
       const statusClass = `is-status-${t.status || 'todo'}`;
 
+      const showNodeTag = state.kanbanFilterNode === 'all' && node;
+      const showPriorityTag = t.priority === 'high' || t.priority === 'low';
+      const showSourceTag = isMailSource(t.source) || t.source === 'zalo';
+
       return `
         <article class="task-card ${statusClass} ${overdue ? 'is-overdue' : ''}" draggable="true" data-task-id="${escapeHtml(t.id)}">
           <div class="task-card-title">${escapeHtml(t.title)}</div>
           ${t.description ? `<div class="task-card-desc">${escapeHtml(t.description)}</div>` : ''}
-          <div class="task-card-tags">
-            ${node ? `<span class="tag">${escapeHtml(node.shortName || node.name)}</span>` : ''}
-            <span class="tag tag-${escapeHtml(t.priority || 'medium')}">${priorityLabel(t.priority)}</span>
-            ${isMailSource(t.source) ? `<span class="tag tag-outlook">Mail</span>` : `<span class="tag">${sourceLabel(t.source)}</span>`}
-            ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}" title="${escapeHtml(aiActionLabel(t.aiAction))}">${t.aiStatus === 'running' ? '⚡ ' : (t.aiStatus === 'completed' ? '✅ ' : '🤖 ')}${escapeHtml(t.aiAgent)}${t.aiStatus === 'running' ? ' đang chạy...' : ''}</span>` : ''}
-            ${overdue ? `<span class="tag tag-overdue">Trễ hạn ${escapeHtml(formatDisplayDate(t.dueDate))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDisplayDate(t.dueDate))}</span>` : '')}
-          </div>
-          <div class="task-card-actions">
-            <div style="display:flex;gap:4px">
+          <div class="task-card-foot">
+            <div class="task-card-tags">
+              ${showNodeTag ? `<span class="tag">${escapeHtml(node.shortName || node.name)}</span>` : ''}
+              ${showPriorityTag ? `<span class="tag tag-${escapeHtml(t.priority)}">${priorityLabel(t.priority)}</span>` : ''}
+              ${showSourceTag ? (isMailSource(t.source) ? `<span class="tag tag-outlook">Mail</span>` : `<span class="tag">Zalo</span>`) : ''}
+              ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}" title="${escapeHtml(aiActionLabel(t.aiAction))}">${t.aiStatus === 'running' ? '⚡ ' : ''}${escapeHtml(t.aiAgent)}</span>` : ''}
+              ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(formatDisplayDate(t.dueDate).slice(0, 5))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDisplayDate(t.dueDate).slice(0, 5))}</span>` : '')}
+            </div>
+            <div class="task-card-actions" style="gap:4px">
               <button type="button" class="task-icon-btn js-edit-task" data-task-id="${escapeHtml(t.id)}" title="Sửa công việc">
                 <i data-lucide="pencil" class="ic-blue"></i>
               </button>
@@ -199,8 +203,6 @@ export function renderKanbanBoard(onMoveToast) {
               ${t.aiResult ? `<button type="button" class="task-icon-btn js-view-ai-result" data-task-id="${escapeHtml(t.id)}" title="Xem kết quả AI">
                 <i data-lucide="sparkles" class="ic-purple"></i>
               </button>` : ''}
-            </div>
-            <div class="task-move-btns">
               ${prevCol ? `<button type="button" class="task-icon-btn js-move-task" data-task-id="${escapeHtml(t.id)}" data-target-status="${prevCol}" title="Chuyển về cột trước">
                 <i data-lucide="arrow-left"></i>
               </button>` : ''}

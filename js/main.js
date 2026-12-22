@@ -2,7 +2,7 @@
  * VICEM 3D Operational Hub — Main App Controller
  */
 
-import { apiBootstrap, apiLogin, apiLogout } from './api.js';
+import { apiBootstrap, apiDeleteTask, apiLogin, apiLogout } from './api.js';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -23,6 +23,7 @@ import {
 } from './config.js';
 import {
   initKanbanBindings,
+  moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
@@ -44,6 +45,8 @@ import {
 
 let scene3d = null;
 let clockTimer = null;
+let nodeDrawerFilter = 'all';
+let lastNodeDrawerId = null;
 
 function notify(message, type = 'info') {
   const container = document.getElementById('toast-container');
@@ -148,55 +151,134 @@ function renderShiftAndCoreHud() {
   }
 }
 
+function formatShortDate(iso) {
+  if (!iso) return '';
+  const p = String(iso).slice(0, 10).split('-');
+  return p.length === 3 ? `${p[2]}/${p[1]}` : iso;
+}
+
 function renderNodeDrawer(nodeId) {
   const node = getNodeById(nodeId);
   if (!node) return;
+  if (lastNodeDrawerId !== nodeId) {
+    lastNodeDrawerId = nodeId;
+    nodeDrawerFilter = 'all';
+  }
 
   const stats = getNodeStats(nodeId);
-  document.getElementById('node-drawer-title').textContent = node.name;
-  document.getElementById('node-drawer-sub').textContent = node.subtitle || '';
-  document.getElementById('node-stat-ratio').textContent = stats.ratioText;
-  document.getElementById('node-stat-progress').textContent = String(stats.inProgress);
-  document.getElementById('node-stat-overdue').textContent = String(stats.overdue);
+  const swatchEl = document.getElementById('node-drawer-swatch');
+  const titleEl = document.getElementById('node-drawer-title');
+  if (swatchEl) {
+    const col = node.color || '#3b82f6';
+    swatchEl.style.background = col;
+    swatchEl.style.boxShadow = `0 0 8px ${col}`;
+  }
+  if (titleEl) titleEl.textContent = node.name;
 
-  const hlEl = document.getElementById('node-highlights');
-  if (hlEl) {
-    hlEl.innerHTML = (node.highlights || [])
-      .map((h) => `<li>${escapeHtml(h)}</li>`)
-      .join('') || '<li>Chưa có ghi chú trọng tâm.</li>';
+  const statsEl = document.getElementById('node-drawer-stats');
+  if (statsEl) {
+    const pill = (key, cls, num, lbl) => `
+      <button type="button" class="node-stat-pill ${cls} ${nodeDrawerFilter === key ? 'is-active' : ''}" data-nd-filter="${key}">
+        <span class="ns-num">${num}</span>
+        <span class="ns-lbl">${lbl}</span>
+      </button>`;
+    statsEl.innerHTML =
+      pill('todo', 'is-todo', stats.todo, 'Chưa làm') +
+      pill('in_progress', 'is-progress', stats.inProgress, 'Đang làm') +
+      pill('done', 'is-done', stats.done, 'Hoàn thành') +
+      pill('overdue', 'is-overdue', stats.overdue, 'Quá hạn');
+
+    statsEl.querySelectorAll('[data-nd-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-nd-filter') || 'all';
+        nodeDrawerFilter = nodeDrawerFilter === key ? 'all' : key;
+        renderNodeDrawer(nodeId);
+      });
+    });
   }
 
   const listEl = document.getElementById('node-task-list');
-  const nodeTasks = state.tasks.filter((t) => t.nodeId === nodeId);
+  const statusOrder = { in_progress: 0, todo: 1, done: 2 };
+  const nodeTasks = state.tasks
+    .filter((t) => t.nodeId === nodeId)
+    .filter((t) => {
+      if (nodeDrawerFilter === 'all') return true;
+      if (nodeDrawerFilter === 'overdue') return isTaskOverdue(t);
+      return t.status === nodeDrawerFilter;
+    })
+    .sort((a, b) => {
+      const ovA = isTaskOverdue(a) ? -1 : 0;
+      const ovB = isTaskOverdue(b) ? -1 : 0;
+      if (ovA !== ovB) return ovA - ovB;
+      return (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9);
+    });
+
   if (listEl) {
     if (nodeTasks.length === 0) {
-      listEl.innerHTML = `<div style="font-size:0.8rem;color:var(--text-muted);padding:14px;text-align:center;border:1px dashed var(--divider);border-radius:10px">Chưa có công việc nào thuộc cụm này.</div>`;
+      listEl.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted);padding:18px 10px;text-align:center;border:1px dashed var(--divider);border-radius:10px">Không có công việc phù hợp.</div>`;
     } else {
       listEl.innerHTML = nodeTasks.map((t) => {
         const overdue = isTaskOverdue(t);
-        const stText = t.status === 'done' ? 'Hoàn thành' : (t.status === 'in_progress' ? 'Đang thực hiện' : 'Chưa thực hiện');
         const isMail = t.source === 'outlook' || t.source === 'mail';
+        const nextStatus = t.status === 'todo' ? 'in_progress' : (t.status === 'in_progress' ? 'done' : null);
+        const dateText = formatShortDate(t.dueDate);
         return `
-          <div class="task-card is-status-${escapeHtml(t.status || 'todo')} ${overdue ? 'is-overdue' : ''}" data-open-task="${escapeHtml(t.id)}" style="cursor:pointer">
-            <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-              <div class="task-card-title">${escapeHtml(t.title)}</div>
-              <span class="tag">${stText}</span>
-            </div>
-            <div class="task-card-tags">
-              ${overdue ? `<span class="tag tag-overdue">Trễ hạn ${escapeHtml(t.dueDate)}</span>` : ''}
-              ${isMail ? `<span class="tag tag-outlook">Mail</span>` : (t.source === 'zalo' ? `<span class="tag">Zalo</span>` : '')}
-              ${t.assignee ? `<span class="tag">${escapeHtml(t.assignee)}</span>` : ''}
+          <div class="task-card is-status-${escapeHtml(t.status || 'todo')} ${overdue ? 'is-overdue' : ''}" data-open-task="${escapeHtml(t.id)}">
+            <div class="task-card-title">${escapeHtml(t.title)}</div>
+            <div class="task-card-foot">
+              <div class="task-card-tags">
+                ${t.priority === 'high' ? `<span class="tag tag-high">Gấp</span>` : ''}
+                ${isMail ? `<span class="tag tag-outlook">Mail</span>` : (t.source === 'zalo' ? `<span class="tag">Zalo</span>` : '')}
+                ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}">${escapeHtml(t.aiAgent)}</span>` : ''}
+                ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(dateText)}</span>` : (dateText ? `<span class="tag">${escapeHtml(dateText)}</span>` : '')}
+              </div>
+              <div class="task-card-actions" style="gap:4px">
+                <button type="button" class="task-icon-btn js-nd-edit" data-task-id="${escapeHtml(t.id)}" title="Sửa">
+                  <i data-lucide="pencil" class="ic-blue"></i>
+                </button>
+                <button type="button" class="task-icon-btn js-nd-del" data-task-id="${escapeHtml(t.id)}" title="Xóa">
+                  <i data-lucide="trash-2" class="ic-red"></i>
+                </button>
+                ${nextStatus ? `<button type="button" class="task-icon-btn js-nd-next" data-task-id="${escapeHtml(t.id)}" data-next-status="${nextStatus}" title="${nextStatus === 'done' ? 'Đánh dấu hoàn thành' : 'Chuyển sang Đang làm'}">
+                  <i data-lucide="arrow-right"></i>
+                </button>` : ''}
+              </div>
             </div>
           </div>
         `;
       }).join('');
 
-      listEl.querySelectorAll('[data-open-task]').forEach((card) => {
-        card.addEventListener('click', () => {
-          const task = state.tasks.find((t) => t.id === card.getAttribute('data-open-task'));
+      listEl.querySelectorAll('.js-nd-edit').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const task = state.tasks.find((t) => t.id === btn.getAttribute('data-task-id'));
           if (task) openTaskModal(task);
         });
       });
+      listEl.querySelectorAll('.js-nd-del').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const taskId = btn.getAttribute('data-task-id');
+          if (!taskId) return;
+          try {
+            await apiDeleteTask(taskId);
+            state.tasks = state.tasks.filter((t) => t.id !== taskId);
+            emit('tasks');
+            notify('Đã xóa công việc.');
+          } catch (err) {
+            notify(`Lỗi xóa việc: ${err.message}`, 'error');
+          }
+        });
+      });
+      listEl.querySelectorAll('.js-nd-next').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const taskId = btn.getAttribute('data-task-id');
+          const nextSt = btn.getAttribute('data-next-status');
+          if (taskId && nextSt) await moveTaskWithSync(taskId, nextSt, notify);
+        });
+      });
+      refreshIcons();
     }
   }
 }
