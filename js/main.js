@@ -12,7 +12,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js';
+} from './api.js?v=20261222e';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -202,9 +202,24 @@ function renderShiftAndCoreHud() {
   }
 }
 
+function fmtTonParts(val) {
+  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) {
+    return { intPart: '--', decPart: '' };
+  }
+  const full = Number(val).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const idx = full.lastIndexOf('.');
+  return idx >= 0 ? { intPart: full.slice(0, idx), decPart: full.slice(idx) } : { intPart: full, decPart: '' };
+}
+
+function fmtTonCompact(val) {
+  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) return '--';
+  return Math.round(Number(val)).toLocaleString('en-US');
+}
+
 function renderTelemetryPanel() {
   const bodyEl = document.getElementById('telemetry-body');
   const footEl = document.getElementById('telemetry-foot');
+  const subEl = document.getElementById('inv-report-date-sub');
   if (!bodyEl || !footEl) return;
 
   const t = state.telemetry || {};
@@ -212,54 +227,93 @@ function renderTelemetryPanel() {
   const q = t.queues || {};
   const p = t.portals || {};
 
+  if (subEl) {
+    subEl.textContent = t.reportDate ? `Số liệu ngày ${t.reportDate}` : 'Tự cập nhật mỗi 15 phút';
+  }
+
+  const clk = fmtTonParts(inv.clinkerTonCuoi);
+  const pcb = Number(inv.xmPcb40TonCuoi) || 0;
+  const xcn = Number(inv.xmXcnTonCuoi) || 0;
+  const c150 = Number(inv.xmC150TonCuoi) || 0;
+  const sumXm = Number(inv.xmTongTonCuoi) || (pcb + xcn + c150);
+  const denom = sumXm > 0 ? sumXm : 1;
+  const pctPcb = sumXm > 0 ? Math.round((pcb / denom) * 100) : 0;
+  const pctXcn = sumXm > 0 ? Math.round((xcn / denom) * 100) : 0;
+  const pctC150 = sumXm > 0 ? Math.max(0, 100 - pctPcb - pctXcn) : 0;
+
   const syncTimeText = t.syncedAt
     ? (() => {
         const d = new Date(t.syncedAt);
-        return Number.isNaN(d.getTime()) ? t.syncedAt.slice(11, 16) : `${formatClock(d)} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+        return Number.isNaN(d.getTime()) ? t.syncedAt.slice(11, 16) : `${formatClock(d)} • ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
       })()
     : 'Chưa đồng bộ';
 
   bodyEl.innerHTML = `
     <div class="tele-section">
-      <div class="tele-section-head">
-        <span>Tồn cuối (XHQ)</span>
-        <span>${escapeHtml(t.reportDate || '--')}</span>
+      <div class="inv-clinker-card">
+        <div class="inv-clinker-left">
+          <span class="inv-clinker-tag">Clinker tồn cuối</span>
+          <span class="inv-clinker-sub">XHQ • BC_CA_PXXM</span>
+        </div>
+        <div class="inv-clinker-num">
+          <span class="num-int">${escapeHtml(clk.intPart)}</span><span class="num-dec">${escapeHtml(clk.decPart)}</span><span class="tele-unit">t</span>
+        </div>
       </div>
-      <div class="tele-hero-card">
-        <span class="tele-hero-label">CLINKER</span>
-        <span class="tele-hero-val">${fmtTon(inv.clinkerTonCuoi)}<span class="tele-unit">tấn</span></span>
-      </div>
-      <table class="tele-table">
-        <tbody>
-          <tr><td>XM PCB40</td><td>${fmtTon(inv.xmPcb40TonCuoi)} <span class="tele-unit">t</span></td></tr>
-          <tr><td>XM XCN</td><td>${fmtTon(inv.xmXcnTonCuoi)} <span class="tele-unit">t</span></td></tr>
-          <tr><td>XM C150</td><td>${fmtTon(inv.xmC150TonCuoi)} <span class="tele-unit">t</span></td></tr>
-          <tr><td>Tổng Xi măng</td><td>${fmtTon(inv.xmTongTonCuoi)} <span class="tele-unit">t</span></td></tr>
-        </tbody>
-      </table>
     </div>
-    <div class="sidebar-divider"></div>
+
     <div class="tele-section">
       <div class="tele-section-head">
-        <span>Xe chờ thời gian thực</span>
-        <span>NMBP • QLGH</span>
+        <span>Tồn cuối Xi măng</span>
+        <span class="inv-total-pill">${fmtTonCompact(sumXm > 0 ? sumXm : inv.xmTongTonCuoi)} t</span>
+      </div>
+      <div class="inv-cement-grid">
+        <div class="inv-cem-card is-pcb40" title="${fmtTon(inv.xmPcb40TonCuoi)} tấn">
+          <span class="inv-cem-name">PCB40</span>
+          <span class="inv-cem-val">${fmtTonCompact(inv.xmPcb40TonCuoi)}</span>
+          <span class="inv-cem-pct">${sumXm > 0 ? pctPcb + '%' : '--'}</span>
+        </div>
+        <div class="inv-cem-card is-xcn" title="${fmtTon(inv.xmXcnTonCuoi)} tấn">
+          <span class="inv-cem-name">XCN</span>
+          <span class="inv-cem-val">${fmtTonCompact(inv.xmXcnTonCuoi)}</span>
+          <span class="inv-cem-pct">${sumXm > 0 ? pctXcn + '%' : '--'}</span>
+        </div>
+        <div class="inv-cem-card is-c150" title="${fmtTon(inv.xmC150TonCuoi)} tấn">
+          <span class="inv-cem-name">C150</span>
+          <span class="inv-cem-val">${fmtTonCompact(inv.xmC150TonCuoi)}</span>
+          <span class="inv-cem-pct">${sumXm > 0 ? pctC150 + '%' : '--'}</span>
+        </div>
+      </div>
+      <div class="inv-mix-bar" title="Tỷ trọng tồn cuối: PCB40 ${pctPcb}% • XCN ${pctXcn}% • C150 ${pctC150}%">
+        <span class="inv-mix-seg is-pcb40" style="width:${pctPcb}%"></span>
+        <span class="inv-mix-seg is-xcn" style="width:${pctXcn}%"></span>
+        <span class="inv-mix-seg is-c150" style="width:${pctC150}%"></span>
+      </div>
+    </div>
+
+    <div class="tele-section">
+      <div class="tele-section-head">
+        <span>Xe chờ giao nhận</span>
+        <span>${q.xiMangChoTB ? 'TB ' + escapeHtml(q.xiMangChoTB) : 'NMBP • QLGH'}</span>
       </div>
       <div class="tele-queue-grid">
-        <div class="tele-queue-row is-green">
+        <div class="inv-queue-card is-green">
+          <span class="inv-q-icon"><i data-lucide="wind"></i></span>
           <div class="tele-q-info">
             <span class="tele-q-name">Tro bay</span>
             <span class="tele-q-sub">${escapeHtml(q.troBayDetail || 'Từ NMBP')}</span>
           </div>
           <span class="tele-q-val">${fmtInt(q.xeChoTroBay)}<span class="tele-unit">xe</span></span>
         </div>
-        <div class="tele-queue-row is-amber">
+        <div class="inv-queue-card is-amber">
+          <span class="inv-q-icon"><i data-lucide="truck"></i></span>
           <div class="tele-q-info">
             <span class="tele-q-name">Nhận Clinker</span>
             <span class="tele-q-sub">${escapeHtml(q.clinkerDetail || 'Từ NMBP')}</span>
           </div>
           <span class="tele-q-val">${fmtInt(q.xeChoClinker)}<span class="tele-unit">xe</span></span>
         </div>
-        <div class="tele-queue-row is-blue">
+        <div class="inv-queue-card is-blue">
+          <span class="inv-q-icon"><i data-lucide="package"></i></span>
           <div class="tele-q-info">
             <span class="tele-q-name">Nhận Xi măng</span>
             <span class="tele-q-sub">${escapeHtml(q.xiMangDetail || 'Từ QLGH')}</span>
@@ -286,6 +340,8 @@ function renderTelemetryPanel() {
       openPortalConnectModal();
     });
   });
+
+  refreshIcons();
 }
 
 async function openPortalConnectModal() {
@@ -324,6 +380,11 @@ async function openPortalConnectModal() {
   }
 
   if (listEl) {
+    const portalHints = {
+      xhq: 'Xác thực NTLM/Windows (vd: DOMAIN\\user hoặc user nội bộ)',
+      nmbp: 'Tự đăng nhập form /Auth/Login & giữ phiên',
+      qlgh: 'Tự đăng nhập APEX & tự nhận mã ?session= mới mỗi lần mở'
+    };
     listEl.innerHTML = PORTAL_LINKS.map((item) => {
       const info = p[item.id] || {};
       const st = info.status || 'unknown';
@@ -341,7 +402,7 @@ async function openPortalConnectModal() {
                 ${cred.hasPassword ? `<span class="tag" style="color:#4ade80;border-color:rgba(34,197,94,0.4)">Đã lưu TK</span>` : ''}
               </div>
               <span>${escapeHtml(item.desc)}${escapeHtml(tabNote)}</span>
-              ${info.note ? `<span style="color:var(--text-muted)">${escapeHtml(info.note)}</span>` : ''}
+              <span style="color:var(--text-muted);font-size:0.67rem">${escapeHtml(portalHints[item.id] || '')}${info.note ? ' • ' + escapeHtml(info.note) : ''}</span>
             </div>
             <button type="button" class="btn btn-sm js-open-portal" data-portal-id="${escapeHtml(item.id)}" data-portal-url="${escapeHtml(item.url)}" title="Mở trang này để xem trực tiếp">
               <i data-lucide="external-link" class="ic-cyan"></i>
@@ -366,7 +427,9 @@ async function openPortalConnectModal() {
 }
 
 async function handleRefreshTelemetry(btnEl = null) {
+  const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
   if (btnEl) btnEl.disabled = true;
+  refreshIconBtn?.classList.add('is-spinning');
   try {
     const res = await localBridgeRefreshTelemetry();
     if (res && res.telemetry) {
@@ -380,6 +443,7 @@ async function handleRefreshTelemetry(btnEl = null) {
     // Fallback: tải lại bản mới nhất từ Apps Script nếu đang xem ngoài máy trạm
   } finally {
     if (btnEl) btnEl.disabled = false;
+    refreshIconBtn?.classList.remove('is-spinning');
   }
 
   try {

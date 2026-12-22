@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css" />
-  <link rel="stylesheet" href="./styles/app.css" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261222e" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261222e" />
 
   <script type="importmap">
     {
@@ -322,7 +322,7 @@
       </div>
 
       <div class="header-center">
-        <button id="core-status-pill" type="button" class="shift-pill" title="Xem ca trực & thông số XHQ">
+        <button id="core-status-pill" type="button" class="shift-pill" title="Xem ca trực & Quản lý tồn">
           <span id="header-live-dot" class="live-dot"></span>
           <strong id="header-shift-name">Ca --</strong>
           <span id="header-shift-clock">--:--</span>
@@ -372,21 +372,24 @@
       <i data-lucide="panel-left-open" class="ic-blue"></i>
     </button>
 
-    <!-- Right Telemetry Panel (Thông số XHQ & Xe chờ) -->
-    <aside id="right-telemetry-panel" class="right-telemetry-panel glass-panel" aria-label="Thông số XHQ và xe chờ">
-      <div class="sidebar-head">
-        <span class="sidebar-title">
-          <i data-lucide="gauge" class="ic-cyan"></i>
-          <span>Thông số XHQ &amp; Xe chờ</span>
-        </span>
-        <div style="display:flex;gap:3px">
-          <button id="open-portals-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Kết nối / đăng nhập 1 lần các cổng web">
-            <i data-lucide="plug-zap" class="ic-yellow"></i>
+    <!-- Right Inventory Panel (Quản lý tồn) -->
+    <aside id="right-telemetry-panel" class="right-telemetry-panel glass-panel" aria-label="Quản lý tồn">
+      <div class="inv-head">
+        <div class="inv-head-brand">
+          <span class="inv-head-icon"><i data-lucide="warehouse"></i></span>
+          <div class="inv-head-titles">
+            <span class="inv-head-title">Quản lý tồn</span>
+            <span id="inv-report-date-sub" class="inv-head-sub">Cập nhật tự động 15 phút</span>
+          </div>
+        </div>
+        <div class="inv-head-actions">
+          <button id="open-portals-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Tài khoản & kết nối ngầm (XHQ / NMBP / QLGH)">
+            <i data-lucide="key-round" class="ic-yellow"></i>
           </button>
           <button id="telemetry-refresh-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Quét & cập nhật số ngay">
             <i data-lucide="refresh-cw" class="ic-cyan"></i>
           </button>
-          <button id="telemetry-collapse-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Thu gọn bảng thông số">
+          <button id="telemetry-collapse-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Thu gọn bảng Quản lý tồn">
             <i data-lucide="panel-right-close"></i>
           </button>
         </div>
@@ -395,8 +398,8 @@
       <div id="telemetry-foot" class="telemetry-foot"></div>
     </aside>
 
-    <button id="telemetry-expand-btn" type="button" class="telemetry-expand-btn glass-panel hidden" title="Mở bảng thông số XHQ & Xe chờ">
-      <i data-lucide="panel-right-open" class="ic-cyan"></i>
+    <button id="telemetry-expand-btn" type="button" class="telemetry-expand-btn glass-panel hidden" title="Mở bảng Quản lý tồn">
+      <i data-lucide="warehouse" class="ic-cyan"></i>
     </button>
 
     <!-- Standalone Floating Circular Neon Elon Musk AI Assistant (Bottom-Right) -->
@@ -469,7 +472,7 @@
     </div>
     <div class="drawer-body">
       <div id="core-shift-cards" class="stats-row"></div>
-      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Thông số XHQ &amp; Xe chờ mới nhất:</div>
+      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Quản lý tồn &amp; Xe chờ mới nhất:</div>
       <div id="core-telemetry-detail" style="display:flex;flex-direction:column;gap:9px"></div>
     </div>
     <div class="drawer-foot">
@@ -1010,6 +1013,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=20261222e"></script>
 </body>
 </html>

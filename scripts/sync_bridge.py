@@ -231,6 +231,118 @@ def open_cdp_tab(url: str, port: int = 9223) -> bool:
             return False
 
 
+def close_cdp_tab(tab_id: str, port: int = 9223) -> bool:
+    if not tab_id:
+        return False
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{tab_id}", timeout=4) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
+def dedupe_portal_tabs(host_substr: str, port: int = 9223) -> Optional[Dict[str, Any]]:
+    """Giữ lại đúng 1 tab cho mỗi host (ưu tiên tab đã có dữ liệu / không phải lỗi 401), đóng các tab trùng dư."""
+    low = host_substr.lower()
+    matching = [t for t in get_cdp_tabs(port) if t.get("type") == "page" and low in (t.get("url") or "").lower()]
+    if not matching:
+        return None
+    if len(matching) > 1:
+        def _score(tab: Dict[str, Any]) -> int:
+            url = (tab.get("url") or "").lower()
+            title = (tab.get("title") or "").lower()
+            if "401" in title or "unauthorized" in title or url.startswith("chrome-error"):
+                return 0
+            if "login" in url or "auth/" in url or "sign in" in title:
+                return 1
+            if "session=" in url or "danhsach" in url or "bc_ca_pxxm" in url:
+                return 3
+            return 2
+
+        matching.sort(key=_score, reverse=True)
+        for extra in matching[1:]:
+            close_cdp_tab(str(extra.get("id") or ""), port)
+        log(f"Đã dọn {len(matching) - 1} tab trùng cho {host_substr} trên CDP {port}.")
+    return matching[0]
+
+
+def dedupe_all_portals(port: int = 9223) -> None:
+    for host in ("xhq.vicemhatien.vn", "nmbp.vicemhatien.vn", "qlgh.vicemhatien.com.vn"):
+        dedupe_portal_tabs(host, port)
+
+
+def navigate_with_http_auth(ws: str, url: str, username: str, password: str, max_wait: float = 14.0) -> str:
+    """Điều hướng URL có xác thực HTTP NTLM/Negotiate (vd: XHQ) qua CDP Fetch.authRequired."""
+    c = None
+    auth_attempts: Dict[str, int] = {}
+    try:
+        c = CDPClient(ws, timeout=20)
+        c.call("Page.enable")
+        c.call("Fetch.enable", {
+            "patterns": [{"urlPattern": "*xhq.vicemhatien.vn*", "requestStage": "Request"}],
+            "handleAuthRequests": True,
+        })
+        c._msg_id += 1
+        nav_id = c._msg_id
+        c._send_frame(json.dumps({"id": nav_id, "method": "Page.navigate", "params": {"url": url}}))
+
+        c.sock.settimeout(0.6)
+        deadline = time.monotonic() + max_wait
+        auth_failed = False
+
+        while time.monotonic() < deadline:
+            try:
+                raw = c._recv_frame()
+            except socket.timeout:
+                continue
+            except Exception:
+                break
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            method = msg.get("method")
+            params = msg.get("params") or {}
+            if method == "Fetch.requestPaused":
+                rid = params.get("requestId")
+                if rid:
+                    c._msg_id += 1
+                    c._send_frame(json.dumps({"id": c._msg_id, "method": "Fetch.continueRequest", "params": {"requestId": rid}}))
+            elif method == "Fetch.authRequired":
+                rid = params.get("requestId")
+                if not rid:
+                    continue
+                req_url = str((params.get("request") or {}).get("url") or "")
+                origin_key = urllib.parse.urlparse(req_url).netloc or "xhq"
+                auth_attempts[origin_key] = auth_attempts.get(origin_key, 0) + 1
+                if auth_attempts[origin_key] <= 3:
+                    resp_obj = {"response": "ProvideCredentials", "username": username, "password": password}
+                else:
+                    auth_failed = True
+                    resp_obj = {"response": "CancelAuth"}
+                c._msg_id += 1
+                c._send_frame(json.dumps({
+                    "id": c._msg_id,
+                    "method": "Fetch.continueWithAuth",
+                    "params": {"requestId": rid, "authChallengeResponse": resp_obj},
+                }))
+                if auth_failed:
+                    break
+
+        c.sock.settimeout(15)
+        try:
+            c.call("Fetch.disable")
+        except Exception:
+            pass
+        return "auth_failed" if auth_failed else "ok"
+    except Exception as exc:
+        log(f"Lỗi navigate_with_http_auth: {exc}")
+        return "error"
+    finally:
+        if c:
+            c.close()
+
+
 def find_chromium_executable() -> Optional[str]:
     candidates = [
         os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Google", "Chrome", "Application", "chrome.exe"),
@@ -265,6 +377,7 @@ def ensure_headless_browser(port: int = 9223) -> bool:
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-gpu",
+        "--auth-server-allowlist=*.vicemhatien.vn,*.vicemhatien.com.vn",
         "--window-size=1440,900",
         "about:blank",
     ]
@@ -295,28 +408,65 @@ def ensure_portal_tab_and_login(
     config: Dict[str, Any],
     port: int,
 ) -> Optional[str]:
-    """Đảm bảo tab portal đã mở trong trình duyệt ẩn và tự đăng nhập nếu có credentials."""
+    """Đảm bảo chỉ có 1 tab portal trong trình duyệt ẩn và tự đăng nhập (hỗ trợ XHQ NTLM, NMBP, QLGH động ?session=)."""
     if config.get("headless_browser", True):
         if not ensure_headless_browser(port):
             return None
 
-    ws = get_tab_ws(host_substr, port)
+    kept = dedupe_portal_tabs(host_substr, port)
+    ws = kept.get("webSocketDebuggerUrl") if kept else None
     if not ws:
         if not open_cdp_tab(target_url, port):
             return None
         for _ in range(20):
             time.sleep(0.45)
-            ws = get_tab_ws(host_substr, port)
+            kept = dedupe_portal_tabs(host_substr, port)
+            ws = kept.get("webSocketDebuggerUrl") if kept else None
             if ws:
                 break
         if not ws:
             return None
-        time.sleep(1.8)
+        time.sleep(1.5)
 
     creds = (config.get("portal_credentials") or {}).get(portal_key) or {}
     username = str(creds.get("username") or "").strip()
     password = str(creds.get("password") or "")
 
+    # Trường hợp đặc biệt: XHQ dùng HTTP NTLM/Negotiate (401 Unauthorized)
+    if portal_key == "xhq":
+        c = None
+        need_auth = False
+        try:
+            c = CDPClient(ws, timeout=15)
+            state_xhq = c.eval_js(
+                """(() => ({
+                  href: location.href || '',
+                  title: document.title || '',
+                  text: (document.body && document.body.innerText || '').slice(0, 300),
+                  hasIframe: !!document.querySelector('iframe')
+                }))()"""
+            ) or {}
+            t_low = (state_xhq.get("title", "") + " " + state_xhq.get("text", "")).lower()
+            h_low = state_xhq.get("href", "").lower()
+            if "401" in t_low or "unauthorized" in t_low or h_low.startswith("chrome-error") or (not state_xhq.get("hasIframe") and "bc_ca_pxxm" not in t_low):
+                need_auth = True
+        except Exception:
+            need_auth = True
+        finally:
+            if c:
+                c.close()
+
+        if need_auth and username and password:
+            log("XHQ cần xác thực NTLM — đang gửi thông tin đăng nhập qua CDP Fetch.authRequired...")
+            res_auth = navigate_with_http_auth(ws, target_url, username, password, max_wait=14.0)
+            log(f"XHQ navigate_with_http_auth: {res_auth}")
+            time.sleep(2.5)
+            kept = dedupe_portal_tabs(host_substr, port)
+            if kept:
+                ws = kept.get("webSocketDebuggerUrl")
+        return ws
+
+    # Form-based portals: NMBP & QLGH
     c = None
     try:
         c = CDPClient(ws, timeout=20)
@@ -330,31 +480,51 @@ def ensure_portal_tab_and_login(
         if has_login and username and password:
             log(f"Phát hiện màn hình đăng nhập {portal_key.upper()} — đang tự động đăng nhập...")
             login_js = (
-                """((u, p) => {
+                """((portal, u, p) => {
                   const setVal = (el, val) => {
                     if (!el) return;
-                    const proto = el.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLElement.prototype;
-                    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
                     if (desc && desc.set) desc.set.call(el, val);
                     else el.value = val;
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                     el.dispatchEvent(new Event('change', { bubbles: true }));
                   };
-                  const pwEl = Array.from(document.querySelectorAll('input[type="password"]'))
-                    .find(el => el.offsetParent !== null || getComputedStyle(el).display !== 'none');
+                  let userEl = null, pwEl = null, btn = null;
+                  if (portal === 'qlgh') {
+                    userEl = document.getElementById('P9999_USERNAME');
+                    pwEl = document.getElementById('P9999_PASSWORD');
+                    btn = document.getElementById('B1387482843028264') || document.querySelector('button.t-Button--hot, button[type="submit"]');
+                  } else if (portal === 'nmbp') {
+                    userEl = document.getElementById('UserName');
+                    pwEl = document.getElementById('Password');
+                    const rem = document.getElementById('RememberMe');
+                    if (rem && rem.type === 'checkbox') rem.checked = true;
+                    btn = Array.from(document.querySelectorAll('button, input[type="submit"]'))
+                      .find(b => /đăng nhập|login/i.test((b.innerText || b.value || '').trim()));
+                  }
+                  if (!pwEl) {
+                    pwEl = Array.from(document.querySelectorAll('input[type="password"]'))
+                      .find(el => el.offsetParent !== null || getComputedStyle(el).display !== 'none');
+                  }
                   if (!pwEl) return 'no_pw';
                   const form = pwEl.closest('form') || document;
-                  const userEl = Array.from(form.querySelectorAll('input[type="text"], input[type="email"], input:not([type])'))
-                    .find(el => el !== pwEl && el.type !== 'hidden' && (el.offsetParent !== null || getComputedStyle(el).display !== 'none'));
+                  if (!userEl) {
+                    userEl = Array.from(form.querySelectorAll('input[type="text"], input[type="email"], input:not([type])'))
+                      .find(el => el !== pwEl && el.type !== 'hidden' && (el.offsetParent !== null || getComputedStyle(el).display !== 'none'));
+                  }
                   if (!userEl) return 'no_user';
                   setVal(userEl, u);
                   setVal(pwEl, p);
-                  const btn = Array.from(form.querySelectorAll('button, input[type="submit"], a.btn, .t-Button'))
-                    .find(b => b.type === 'submit' || /đăng nhập|login|sign in|log in/i.test((b.innerText || b.value || '').trim()));
+                  if (!btn) {
+                    btn = Array.from(form.querySelectorAll('button, input[type="submit"], a.btn, .t-Button'))
+                      .find(b => b.type === 'submit' || /đăng nhập|login|sign in|log in/i.test((b.innerText || b.value || '').trim()));
+                  }
                   if (btn) { btn.click(); return 'clicked'; }
                   if (form.tagName === 'FORM') { form.submit(); return 'submitted'; }
                   return 'filled_only';
                 })("""
+                + json.dumps(portal_key)
+                + ", "
                 + json.dumps(username)
                 + ", "
                 + json.dumps(password)
@@ -362,15 +532,29 @@ def ensure_portal_tab_and_login(
             )
             action_res = c.eval_js(login_js)
             log(f"Kết quả gửi form đăng nhập {portal_key.upper()}: {action_res}")
-            for _ in range(20):
+            for _ in range(24):
                 time.sleep(0.5)
                 still_pw = c.eval_js("!!document.querySelector('input[type=\"password\"]')")
                 if not still_pw:
                     break
-            time.sleep(1.5)
-            ws_after = get_tab_ws(host_substr, port)
-            if ws_after:
-                ws = ws_after
+            time.sleep(1.8)
+
+        # Sau khi đăng nhập (hoặc đang giữ session sống), điều hướng đúng trang đích & xử lý ?session= động của QLGH
+        href_now = str(c.eval_js("location.href || ''") or "")
+        if portal_key == "qlgh" and "login" not in href_now.lower() and "bai-xuat-hang-3d" not in href_now.lower():
+            m_sess = re.search(r"[?&]session=(\d+)", href_now)
+            dest = f"{PORTAL_URLS['qlgh']}?session={m_sess.group(1)}" if m_sess else PORTAL_URLS["qlgh"]
+            log(f"QLGH sau đăng nhập đang ở trang khác — tự chuyển sang {dest}")
+            c.eval_js(f"location.href = {json.dumps(dest)}")
+            time.sleep(2.5)
+        elif portal_key == "nmbp" and "auth/login" not in href_now.lower() and "danhsach" not in href_now.lower():
+            log("NMBP sau đăng nhập đang ở trang khác — tự chuyển sang /DanhSach/index")
+            c.eval_js("location.href = '/DanhSach/index'")
+            time.sleep(2.5)
+
+        kept = dedupe_portal_tabs(host_substr, port)
+        if kept:
+            ws = kept.get("webSocketDebuggerUrl")
     except Exception as exc:
         log(f"Lỗi kiểm tra đăng nhập {portal_key.upper()}: {exc}")
     finally:
@@ -434,9 +618,11 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
     today_dmy = dt.datetime.now().strftime("%d/%m/%Y")
     js = r"""(async (todayDmy) => {
       const href = location.href || '';
+      const titleLow = (document.title || '').toLowerCase();
+      const bodyLow = ((document.body && document.body.innerText) || '').slice(0, 400).toLowerCase();
       const hasPwd = !!document.querySelector('input[type="password"]');
-      if (hasPwd || /login|signin/i.test(href)) {
-        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại XHQ' });
+      if (hasPwd || /login|signin/i.test(href) || titleLow.includes('401') || bodyLow.includes('401 - unauthorized') || href.startsWith('chrome-error')) {
+        return JSON.stringify({ status: 'login_required', note: 'Cần tài khoản XHQ (NTLM) — nhập ở bảng Quản lý tồn' });
       }
 
       function parseDoc(doc) {
@@ -790,9 +976,30 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
 
 def collect_all_telemetry(config: Dict[str, Any]) -> Dict[str, Any]:
     port = int(config.get("telemetry_cdp_port", 9223))
+    fb_port = int(config.get("fallback_cdp_port", 0) or 0)
+
     xhq_info, inv, report_date = collect_xhq_telemetry(port, config)
     nmbp_info, q_nmbp = collect_nmbp_telemetry(port, config)
     qlgh_info, q_qlgh = collect_qlgh_telemetry(port, config)
+
+    # Nếu cổng trên trình duyệt ẩn chưa đăng nhập được và có fallback_cdp_port (vd: Cốc Cốc 9222 đang mở)
+    if fb_port and fb_port != port and get_cdp_tabs(fb_port):
+        fb_cfg = {**config, "headless_browser": False}
+        if xhq_info.get("status") != "ok":
+            fb_info, fb_inv, fb_date = collect_xhq_telemetry(fb_port, fb_cfg)
+            if fb_info.get("status") == "ok":
+                xhq_info, inv, report_date = fb_info, fb_inv, fb_date
+                xhq_info["note"] = f"{xhq_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
+        if nmbp_info.get("status") != "ok":
+            fb_info, fb_q = collect_nmbp_telemetry(fb_port, fb_cfg)
+            if fb_info.get("status") == "ok":
+                nmbp_info, q_nmbp = fb_info, fb_q
+                nmbp_info["note"] = f"{nmbp_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
+        if qlgh_info.get("status") != "ok":
+            fb_info, fb_q = collect_qlgh_telemetry(fb_port, fb_cfg)
+            if fb_info.get("status") == "ok":
+                qlgh_info, q_qlgh = fb_info, fb_q
+                qlgh_info["note"] = f"{qlgh_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
 
     queues = {**q_nmbp, **q_qlgh}
     synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
@@ -1203,6 +1410,20 @@ def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = Fal
                 state["last_zdrive_sync"] = dt.datetime.now().isoformat()
 
         if telemetry is not None:
+            # Gộp với dữ liệu hợp lệ gần nhất để KHÔNG bao giờ ghi đè số cũ bằng None khi 1 cổng tạm mất phiên
+            prev_t = state.get("last_telemetry") or {}
+            prev_inv = prev_t.get("inventory") or {}
+            prev_q = prev_t.get("queues") or {}
+            merged_inv = {k: (v if v is not None else prev_inv.get(k)) for k, v in (telemetry.get("inventory") or {}).items()}
+            merged_q = {
+                k: (v if (v is not None and v != "") else prev_q.get(k, v))
+                for k, v in (telemetry.get("queues") or {}).items()
+            }
+            telemetry["inventory"] = merged_inv
+            telemetry["queues"] = merged_q
+            if not telemetry.get("reportDate") and prev_t.get("reportDate"):
+                telemetry["reportDate"] = prev_t["reportDate"]
+
             res_t = post_to_apps_script(url, {"action": "bridge_sync_telemetry", "bridgeKey": bridge_key, "telemetry": telemetry})
             log(f"Đồng bộ Telemetry -> Apps Script: {res_t}")
             if res_t.get("ok"):
@@ -1230,13 +1451,16 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
         def _send_json(self, code: int, obj: Dict[str, Any]) -> None:
-            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-            self.send_response(code)
-            self._cors()
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self._cors()
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                pass
 
         def log_message(self, fmt: str, *args: Any) -> None:
             log(f"[HTTP] {fmt % args}")
@@ -1314,8 +1538,10 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                     self._send_json(400, {"ok": False, "error": "portal không hợp lệ"})
                     return
                 opened = {}
+                host_map = {"xhq": "xhq.vicemhatien.vn", "nmbp": "nmbp.vicemhatien.vn", "qlgh": "qlgh.vicemhatien.com.vn"}
                 for k in keys:
-                    opened[k] = open_cdp_tab(PORTAL_URLS[k], cdp_port)
+                    existing_tab = dedupe_portal_tabs(host_map[k], cdp_port)
+                    opened[k] = True if existing_tab else open_cdp_tab(PORTAL_URLS[k], cdp_port)
                 self._send_json(200, {"ok": any(opened.values()), "opened": opened, "cdpPort": cdp_port})
                 return
 
@@ -1344,6 +1570,9 @@ def main() -> int:
 
     if args.serve:
         port = int(config.get("local_server_port", 8788))
+        cdp_port_cfg = int(config.get("telemetry_cdp_port", 9223))
+        if get_cdp_tabs(cdp_port_cfg):
+            dedupe_all_portals(cdp_port_cfg)
 
         def _periodic_loop() -> None:
             tele_sec = tele_mins * 60
