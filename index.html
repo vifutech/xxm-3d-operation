@@ -44,43 +44,105 @@
         <div class="auth-card-frame-clip" aria-hidden="true">
           <div class="auth-neon-beam"></div>
         </div>
-        <!-- Bàn tay máy của Bumblebee bám lên mép trên bên trái bảng đăng nhập -->
+        <!-- Bàn tay máy chi tiết đầy đủ của Bumblebee bám lên mép trên bên trái bảng đăng nhập -->
         <div class="bee-grip-hand" aria-hidden="true">
-          <svg viewBox="0 0 116 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- Bóng đổ nhẹ lên mép kính -->
-            <ellipse cx="58" cy="39" rx="48" ry="7" fill="rgba(0,0,0,0.45)"/>
-            <!-- Khớp mu bàn tay phía sau mép -->
-            <path d="M18 2C24 0 92 0 98 2L102 18H14L18 2Z" class="bh-metal"/>
-            <!-- 4 ngón tay máy gập bám chắc xuống mép trên bảng đăng nhập -->
-            <g class="bh-finger">
-              <rect x="13" y="10" width="18" height="28" rx="6" class="bh-armor"/>
-              <rect x="15" y="15" width="14" height="6" rx="2" class="bh-metal"/>
-              <rect x="15.5" y="27" width="13" height="8" rx="3" class="bh-tip"/>
-              <line x1="15" y1="24" x2="29" y2="24" class="bh-seam"/>
+          <svg viewBox="0 0 180 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="bhArmorDark" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#374151"/>
+                <stop offset="45%" stop-color="#1f2937"/>
+                <stop offset="100%" stop-color="#0b1120"/>
+              </linearGradient>
+              <linearGradient id="bhArmorLight" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fef08a"/>
+                <stop offset="42%" stop-color="#facc15"/>
+                <stop offset="100%" stop-color="#ca8a04"/>
+              </linearGradient>
+              <linearGradient id="bhSteel" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#e2e8f0"/>
+                <stop offset="50%" stop-color="#64748b"/>
+                <stop offset="100%" stop-color="#1e293b"/>
+              </linearGradient>
+              <linearGradient id="bhGold" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fde047"/>
+                <stop offset="100%" stop-color="#a16207"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Bóng đổ mềm của bàn tay lên mặt kính trên -->
+            <ellipse cx="94" cy="64" rx="70" ry="12" fill="rgba(0,0,0,0.48)"/>
+
+            <!-- Cổ tay & ốp mu bàn tay phía sau mép khung -->
+            <path d="M26 24L44 4H136L154 24V34H26V24Z" class="bh-palm-shell"/>
+            <path d="M46 10H134L142 26H38L46 10Z" fill="url(#bhSteel)" stroke="#0f172a" stroke-width="1.2"/>
+            <!-- Thanh piston thủy lực & khe thông gió trên mu bàn tay -->
+            <rect x="60" y="13" width="12" height="10" rx="2" class="bh-accent-trim"/>
+            <rect x="82" y="11" width="16" height="12" rx="2.5" class="bh-armor-main"/>
+            <rect x="108" y="13" width="12" height="10" rx="2" class="bh-accent-trim"/>
+            <line x1="54" y1="22" x2="126" y2="22" class="bh-seam" stroke-width="1.5"/>
+
+            <!-- Khung khớp gù bàn tay (metacarpal knuckles) -->
+            <rect x="24" y="24" width="132" height="12" rx="4" fill="url(#bhSteel)" stroke="#0f172a" stroke-width="1.3"/>
+
+            <!-- Ngón cái cơ khí đối diện bám mép góc trái -->
+            <g class="bh-thumb">
+              <path d="M20 34L6 45L10 61L24 64L30 50L26 36Z" class="bh-armor-main"/>
+              <path d="M12 46L23 44L25 53L13 55Z" fill="url(#bhSteel)" stroke="#0f172a" stroke-width="0.9"/>
+              <path d="M13 58L23 58L22 66L14 64Z" class="bh-tip-plate"/>
+              <circle cx="21" cy="36" r="3.4" class="bh-joint"/>
             </g>
+
+            <!-- Ngón trỏ (dài, giáp 3 đốt đầy đủ) -->
             <g class="bh-finger">
-              <rect x="36" y="11" width="19" height="31" rx="6" class="bh-armor"/>
-              <rect x="38" y="16" width="15" height="6" rx="2" class="bh-metal"/>
-              <rect x="38.5" y="29" width="14" height="9" rx="3" class="bh-tip"/>
-              <line x1="38" y1="25" x2="53" y2="25" class="bh-seam"/>
+              <rect x="33" y="25" width="24" height="19" rx="6" class="bh-armor-main"/>
+              <rect x="36" y="29" width="18" height="7" rx="2" fill="url(#bhSteel)"/>
+              <circle cx="45" cy="27" r="3" class="bh-joint"/>
+              <!-- Đốt giữa -->
+              <path d="M35 42H55L53 59H37L35 42Z" class="bh-armor-main"/>
+              <line x1="36" y1="49" x2="54" y2="49" class="bh-seam"/>
+              <rect x="38" y="51" width="14" height="4.5" rx="1.5" class="bh-accent-trim"/>
+              <!-- Đầu ngón bọc thép bám chặt mép -->
+              <path d="M37 59H53L51 74C49 77 41 77 39 74L37 59Z" class="bh-tip-plate"/>
+              <circle cx="38" cy="43" r="2" class="bh-joint"/>
+              <circle cx="52" cy="43" r="2" class="bh-joint"/>
             </g>
+
+            <!-- Ngón giữa (lớn nhất, giáp 3 đốt đầy đủ) -->
             <g class="bh-finger">
-              <rect x="60" y="11" width="19" height="30" rx="6" class="bh-armor"/>
-              <rect x="62" y="16" width="15" height="6" rx="2" class="bh-metal"/>
-              <rect x="62.5" y="28" width="14" height="9" rx="3" class="bh-tip"/>
-              <line x1="62" y1="25" x2="77" y2="25" class="bh-seam"/>
+              <rect x="63" y="24" width="26" height="21" rx="6.5" class="bh-armor-main"/>
+              <rect x="66" y="28" width="20" height="8" rx="2" fill="url(#bhSteel)"/>
+              <circle cx="76" cy="26" r="3.2" class="bh-joint"/>
+              <path d="M65 43H87L85 62H67L65 43Z" class="bh-armor-main"/>
+              <line x1="66" y1="51" x2="86" y2="51" class="bh-seam"/>
+              <rect x="68" y="53" width="16" height="5" rx="1.5" class="bh-accent-trim"/>
+              <path d="M67 62H85L83 78C80 82 72 82 69 78L67 62Z" class="bh-tip-plate"/>
+              <circle cx="68" cy="44" r="2.1" class="bh-joint"/>
+              <circle cx="84" cy="44" r="2.1" class="bh-joint"/>
             </g>
+
+            <!-- Ngón áp út (3 đốt) -->
             <g class="bh-finger">
-              <rect x="84" y="10" width="17" height="25" rx="6" class="bh-armor"/>
-              <rect x="86" y="14" width="13" height="5" rx="2" class="bh-metal"/>
-              <rect x="86.5" y="24" width="12" height="7" rx="3" class="bh-tip"/>
-              <line x1="86" y1="21" x2="99" y2="21" class="bh-seam"/>
+              <rect x="95" y="25" width="25" height="20" rx="6" class="bh-armor-main"/>
+              <rect x="98" y="29" width="19" height="7" rx="2" fill="url(#bhSteel)"/>
+              <circle cx="107.5" cy="27" r="3" class="bh-joint"/>
+              <path d="M97 43H118L116 60H99L97 43Z" class="bh-armor-main"/>
+              <line x1="98" y1="50" x2="117" y2="50" class="bh-seam"/>
+              <rect x="100" y="52" width="15" height="4.5" rx="1.5" class="bh-accent-trim"/>
+              <path d="M99 60H116L114 75C111 78 104 78 101 75L99 60Z" class="bh-tip-plate"/>
+              <circle cx="100" cy="44" r="2" class="bh-joint"/>
+              <circle cx="115" cy="44" r="2" class="bh-joint"/>
             </g>
-            <!-- Đệm khớp đốt tay sáng viền kim loại -->
-            <circle cx="22" cy="10" r="2.2" class="bh-rivet"/>
-            <circle cx="45.5" cy="10" r="2.4" class="bh-rivet"/>
-            <circle cx="69.5" cy="10" r="2.4" class="bh-rivet"/>
-            <circle cx="92.5" cy="10" r="2.2" class="bh-rivet"/>
+
+            <!-- Ngón út (nhỏ hơn, góc nghiêng bám tự nhiên) -->
+            <g class="bh-finger">
+              <rect x="126" y="26" width="22" height="17" rx="5.5" class="bh-armor-main"/>
+              <rect x="129" y="29.5" width="16" height="6" rx="1.8" fill="url(#bhSteel)"/>
+              <circle cx="137" cy="28" r="2.6" class="bh-joint"/>
+              <path d="M128 42H146L144 56H130L128 42Z" class="bh-armor-main"/>
+              <line x1="129" y1="48" x2="145" y2="48" class="bh-seam"/>
+              <rect x="131" y="50" width="12" height="3.8" rx="1.2" class="bh-accent-trim"/>
+              <path d="M130 56H144L142 68C140 71 134 71 132 68L130 56Z" class="bh-tip-plate"/>
+            </g>
           </svg>
         </div>
 
@@ -133,41 +195,73 @@
                 <i data-lucide="key-round"></i>
                 <span>Đăng nhập hệ thống</span>
               </span>
-              <span class="login-race-track" aria-hidden="true">
-                <span class="race-lane-dashes"></span>
-                <span class="supercar-runner">
-                  <span class="nitro-trail"></span>
-                  <svg class="supercar-svg" viewBox="0 0 88 30" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <defs>
-                      <linearGradient id="scBody" x1="0" y1="0" x2="88" y2="18" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#0f172a"/>
-                        <stop offset="48%" stop-color="#2563eb"/>
-                        <stop offset="100%" stop-color="#ef4444"/>
-                      </linearGradient>
-                    </defs>
-                    <!-- Rear spoiler -->
-                    <path d="M5 12L10 9H15L12 14H5V12Z" fill="#ef4444"/>
-                    <!-- Low-slung supercar body -->
-                    <path d="M8 20L10 14L24 12L37 6C42 4.5 52 4.5 59 7L69 12L80 14.5C83 15.2 85 17 85 19.5V21H8V20Z" fill="url(#scBody)" stroke="#e0f2fe" stroke-width="1"/>
-                    <!-- Cockpit glass -->
-                    <path d="M35 12L42 7.5C46 6.2 52 6.4 56 8.2L62 12H35Z" fill="#0ea5e9" fill-opacity="0.88"/>
-                    <!-- Tail light glow -->
-                    <rect x="7" y="15.5" width="4" height="2.4" rx="1" fill="#ff2d55"/>
-                    <!-- Headlight beam -->
-                    <path d="M81 16.5L88 14V20L81 18.5Z" fill="#fffbeb" fill-opacity="0.92"/>
-                    <!-- Side intake accent -->
-                    <path d="M32 15.5L47 15.5L44 18.5H30L32 15.5Z" fill="#020617" fill-opacity="0.65"/>
-                    <!-- Rear wheel -->
-                    <circle cx="23" cy="21.5" r="5.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                    <circle cx="23" cy="21.5" r="2.2" fill="#38bdf8"/>
-                    <!-- Front wheel -->
-                    <circle cx="67" cy="21.5" r="5.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-                    <circle cx="67" cy="21.5" r="2.2" fill="#ef4444"/>
-                  </svg>
-                </span>
-              </span>
             </button>
           </form>
+
+          <!-- Overlay siêu xe thể thao (cao = 1/2 ô đăng nhập) chạy từ trái qua phải khi xác thực -->
+          <div id="auth-race-overlay" class="auth-race-overlay" aria-hidden="true">
+            <div class="race-speed-lines"></div>
+            <div class="race-road-band">
+              <span class="race-lane-dashes"></span>
+            </div>
+            <div class="supercar-runner">
+              <span class="nitro-trail"></span>
+              <svg class="supercar-svg" viewBox="0 0 280 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="scHeroBody" x1="0" y1="18" x2="280" y2="78" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#0f172a"/>
+                    <stop offset="38%" stop-color="#1d4ed8"/>
+                    <stop offset="72%" stop-color="#2563eb"/>
+                    <stop offset="100%" stop-color="#ef4444"/>
+                  </linearGradient>
+                  <linearGradient id="scGlass" x1="90" y1="22" x2="188" y2="50" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#020617"/>
+                    <stop offset="55%" stop-color="#0284c7"/>
+                    <stop offset="100%" stop-color="#7dd3fc"/>
+                  </linearGradient>
+                  <linearGradient id="scHeadBeam" x1="255" y1="62" x2="280" y2="62" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.95"/>
+                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <!-- Cánh gió GT phía sau -->
+                <path d="M12 42L26 32H44L34 50H14L12 42Z" fill="#dc2626" stroke="#fecaca" stroke-width="1.5"/>
+                <rect x="24" y="47" width="8" height="12" fill="#0f172a"/>
+                <!-- Đèn hậu đỏ phát sáng -->
+                <rect x="16" y="59" width="14" height="7" rx="2.5" fill="#ff2d55"/>
+                <!-- Thân siêu xe thể thao khí động học -->
+                <path d="M18 78L23 56L58 46L96 27C118 19 156 19 182 30L214 48L252 55C264 58 270 66 270 76V83H18V78Z" fill="url(#scHeroBody)" stroke="#e0f2fe" stroke-width="2"/>
+                <!-- Kính buồng lái -->
+                <path d="M101 47L121 30C138 24 160 25 178 33L196 47H101Z" fill="url(#scGlass)" stroke="#bae6fd" stroke-width="1.2"/>
+                <line x1="146" y1="26" x2="142" y2="47" stroke="#0f172a" stroke-width="2"/>
+                <!-- Khe hút gió hông xe & đường gân khí động học -->
+                <path d="M96 58L152 57L142 71H88L96 58Z" fill="#020617" fill-opacity="0.72" stroke="#38bdf8" stroke-width="1"/>
+                <path d="M168 62L236 65" stroke="#93c5fd" stroke-width="1.5" stroke-opacity="0.8"/>
+                <!-- Đèn pha LED & luồng sáng -->
+                <path d="M244 59L264 62L258 68L240 65Z" fill="#fffbeb"/>
+                <path d="M262 56L280 51V75L260 70Z" fill="url(#scHeadBeam)"/>
+                <!-- Gầm xe khuếch tán gió -->
+                <rect x="30" y="79" width="234" height="5" rx="2" fill="#020617"/>
+                <!-- Bánh sau (mâm đa chấu xanh cyan) -->
+                <g class="sc-wheel" transform="translate(72,82)">
+                  <circle r="21" fill="#090d16" stroke="#64748b" stroke-width="3"/>
+                  <circle r="13.5" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+                  <line x1="-13" y1="0" x2="13" y2="0" stroke="#7dd3fc" stroke-width="2"/>
+                  <line x1="0" y1="-13" x2="0" y2="13" stroke="#7dd3fc" stroke-width="2"/>
+                  <circle r="4.5" fill="#ef4444"/>
+                </g>
+                <!-- Bánh trước (mâm đa chấu đỏ-bạc) -->
+                <g class="sc-wheel" transform="translate(216,82)">
+                  <circle r="21" fill="#090d16" stroke="#64748b" stroke-width="3"/>
+                  <circle r="13.5" fill="#1e293b" stroke="#ef4444" stroke-width="2"/>
+                  <line x1="-13" y1="0" x2="13" y2="0" stroke="#fca5a5" stroke-width="2"/>
+                  <line x1="0" y1="-13" x2="0" y2="13" stroke="#fca5a5" stroke-width="2"/>
+                  <circle r="4.5" fill="#38bdf8"/>
+                </g>
+              </svg>
+            </div>
+            <div class="race-caption">Đang xác thực &amp; khởi động hệ thống...</div>
+          </div>
 
           <div class="auth-foot">
             <span>Sản phẩm nội bộ VICEM</span>

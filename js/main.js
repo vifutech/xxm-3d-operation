@@ -366,11 +366,26 @@ function initSceneIfNeeded() {
   scene3d.setParticleDensity(state.settings.particleDensity);
 }
 
+function syncSceneSidebarOffset() {
+  const sidebar = document.getElementById('left-sidebar');
+  const appShell = document.getElementById('app-shell');
+  let inset = 0;
+  if (sidebar && !sidebar.classList.contains('hidden') && window.innerWidth > 720) {
+    const rect = sidebar.getBoundingClientRect();
+    inset = Math.max(0, Math.round(rect.right));
+  }
+  if (appShell) {
+    appShell.style.setProperty('--sidebar-half-offset', `${Math.round(inset / 2)}px`);
+  }
+  scene3d?.setLeftInset(inset);
+}
+
 async function enterAppAndLoadData() {
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
 
   initSceneIfNeeded();
+  requestAnimationFrame(syncSceneSidebarOffset);
   refreshIcons();
 
   const data = await apiBootstrap();
@@ -430,11 +445,14 @@ function bindGlobalUi() {
   document.getElementById('sidebar-collapse-btn')?.addEventListener('click', () => {
     document.getElementById('left-sidebar')?.classList.add('hidden');
     document.getElementById('sidebar-expand-btn')?.classList.remove('hidden');
+    syncSceneSidebarOffset();
   });
   document.getElementById('sidebar-expand-btn')?.addEventListener('click', () => {
     document.getElementById('left-sidebar')?.classList.remove('hidden');
     document.getElementById('sidebar-expand-btn')?.classList.add('hidden');
+    requestAnimationFrame(syncSceneSidebarOffset);
   });
+  window.addEventListener('resize', syncSceneSidebarOffset);
   document.getElementById('sidebar-add-task-btn')?.addEventListener('click', () => {
     openTaskModal(null, null);
     updateBackdrop();
@@ -613,15 +631,17 @@ function bindGlobalUi() {
     }
 
     const btn = document.getElementById('login-submit-btn');
+    const authCard = document.querySelector('.auth-card');
     btn.disabled = true;
-    btn.classList.add('is-racing');
+    authCard?.classList.add('is-racing');
     const startedAt = Date.now();
     try {
       saveApiUrl(apiUrl);
       const res = await apiLogin(username, password);
       const elapsed = Date.now() - startedAt;
-      if (elapsed < 1050) {
-        await new Promise((r) => setTimeout(r, 1050 - elapsed));
+      // Giữ hiệu ứng siêu xe chạy đẹp trong ~1.85 giây dù server trả kết quả rất nhanh
+      if (elapsed < 1850) {
+        await new Promise((r) => setTimeout(r, 1850 - elapsed));
       }
       state.demoMode = false;
       saveSession(res.token, res.user);
@@ -630,7 +650,7 @@ function bindGlobalUi() {
     } catch (err) {
       showAuthError(err.message || 'Đăng nhập thất bại.');
     } finally {
-      btn.classList.remove('is-racing');
+      authCard?.classList.remove('is-racing');
       btn.disabled = false;
     }
   });

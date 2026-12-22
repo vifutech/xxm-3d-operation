@@ -504,6 +504,8 @@ export class VicemScene3D {
     this.targetCameraDistance = 24.5;
     this.cameraPitchRad = THREE.MathUtils.degToRad(this.cameraPitchDeg);
     this.targetPitchRad = this.cameraPitchRad;
+    this.leftInset = 0;
+    this.targetLeftInset = 0;
 
     this.isDragging = false;
     this.dragMoved = false;
@@ -1729,11 +1731,26 @@ export class VicemScene3D {
     }
   }
 
+  setLeftInset(px) {
+    this.targetLeftInset = Math.max(0, Number(px) || 0);
+  }
+
+  _applyCameraFrustum(w, h) {
+    if (!w || !h) return;
+    if (this.leftInset > 0.5) {
+      // Dịch tâm hiển thị 3D vào đúng giữa khoảng trống từ mép ngoài sidebar đến mép phải màn hình
+      this.camera.setViewOffset(w, h, -this.leftInset * 0.5, 0, w, h);
+    } else {
+      this.camera.clearViewOffset();
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
   _handleResize() {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this._applyCameraFrustum(w, h);
     this.renderer.setSize(w, h);
   }
 
@@ -1786,6 +1803,12 @@ export class VicemScene3D {
     this.ringYaw += (this.targetRingYaw - this.ringYaw) * 0.1;
     this.cameraDistance += (this.targetCameraDistance - this.cameraDistance) * 0.1;
     this.cameraPitchRad += (this.targetPitchRad - this.cameraPitchRad) * 0.1;
+    if (Math.abs(this.targetLeftInset - this.leftInset) > 0.25) {
+      this.leftInset += (this.targetLeftInset - this.leftInset) * 0.16;
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this._applyCameraFrustum(w, h);
+    }
 
     this.carouselGroup.rotation.y = this.ringYaw;
     this.camera.position.set(
