@@ -375,7 +375,7 @@ textarea {
   max-width: 430px;
   padding: 3.5px;
   border-radius: calc(var(--radius-lg) + 3px);
-  overflow: hidden;
+  overflow: visible;
   align-self: center;
   box-shadow:
     0 0 26px rgba(59, 130, 246, 0.32),
@@ -383,8 +383,24 @@ textarea {
     0 22px 54px rgba(0, 0, 0, 0.45);
 }
 
+.auth-card-frame-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .auth-card-frame::before {
   content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: transparent;
+  pointer-events: none;
+}
+
+.auth-neon-beam {
   position: absolute;
   width: 185%;
   height: 185%;
@@ -528,8 +544,208 @@ textarea {
   .auth-guardian-optimus .guardian-img { height: 340px; }
 }
 
+/* Bàn tay cơ khí của Bumblebee bám lên mép trên bảng đăng nhập */
+.bee-grip-hand {
+  position: absolute;
+  top: -12px;
+  left: 34px;
+  width: 98px;
+  height: 41px;
+  z-index: 9;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.52));
+}
+
+.bee-grip-hand svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Chế độ Tối: giáp đen kim loại + viền vàng giống bee-dark.png */
+:root .bee-grip-hand .bh-armor,
+[data-theme='dark'] .bee-grip-hand .bh-armor {
+  fill: #1f242d;
+  stroke: #eab308;
+  stroke-width: 1.5;
+}
+:root .bee-grip-hand .bh-metal,
+[data-theme='dark'] .bee-grip-hand .bh-metal {
+  fill: #374151;
+  stroke: #111827;
+  stroke-width: 1;
+}
+:root .bee-grip-hand .bh-tip,
+[data-theme='dark'] .bee-grip-hand .bh-tip {
+  fill: #111827;
+  stroke: #ca8a04;
+  stroke-width: 1.2;
+}
+:root .bee-grip-hand .bh-seam,
+[data-theme='dark'] .bee-grip-hand .bh-seam {
+  stroke: #090d16;
+  stroke-width: 1.4;
+}
+:root .bee-grip-hand .bh-rivet,
+[data-theme='dark'] .bee-grip-hand .bh-rivet {
+  fill: #facc15;
+}
+
+/* Chế độ Sáng: giáp vàng rực + khớp thép bạc giống bee-light.png */
+[data-theme='light'] .bee-grip-hand .bh-armor {
+  fill: #facc15;
+  stroke: #854d0e;
+  stroke-width: 1.5;
+}
+[data-theme='light'] .bee-grip-hand .bh-metal {
+  fill: #94a3b8;
+  stroke: #334155;
+  stroke-width: 1;
+}
+[data-theme='light'] .bee-grip-hand .bh-tip {
+  fill: #eab308;
+  stroke: #713f12;
+  stroke-width: 1.2;
+}
+[data-theme='light'] .bee-grip-hand .bh-seam {
+  stroke: #713f12;
+  stroke-width: 1.4;
+}
+[data-theme='light'] .bee-grip-hand .bh-rivet {
+  fill: #e2e8f0;
+  stroke: #334155;
+  stroke-width: 0.7;
+}
+
+/* Nút gạt chuyển đổi Sáng / Tối với Mặt trời & Mặt trăng khuyết */
+.theme-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.ts-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 68px;
+  height: 34px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1.5px solid rgba(125, 211, 252, 0.45);
+  background: linear-gradient(135deg, #0b1636 0%, #1e293b 100%);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 12px rgba(56, 189, 248, 0.2);
+  transition: background 0.35s var(--ease-out), border-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+[data-theme='light'] .ts-track {
+  background: linear-gradient(135deg, #38bdf8 0%, #93c5fd 100%);
+  border-color: rgba(250, 204, 21, 0.75);
+  box-shadow: inset 0 2px 6px rgba(2, 132, 199, 0.25), 0 0 14px rgba(250, 204, 21, 0.35);
+}
+
+.ts-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.28s ease, transform 0.32s ease;
+}
+
+.ts-stars i {
+  position: absolute;
+  border-radius: 99px;
+  background: #e0f2fe;
+  box-shadow: 0 0 4px #bae6fd;
+}
+.ts-stars i:nth-child(1) { width: 3px; height: 3px; top: 8px; right: 12px; }
+.ts-stars i:nth-child(2) { width: 2px; height: 2px; top: 19px; right: 18px; }
+.ts-stars i:nth-child(3) { width: 2.5px; height: 2.5px; top: 12px; right: 24px; }
+
+[data-theme='light'] .ts-stars {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.ts-clouds {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition: opacity 0.28s ease, transform 0.32s ease;
+}
+
+.ts-clouds i {
+  position: absolute;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.9);
+}
+.ts-clouds i:nth-child(1) { width: 16px; height: 7px; bottom: 6px; left: 10px; }
+.ts-clouds i:nth-child(2) { width: 11px; height: 6px; top: 7px; left: 17px; opacity: 0.78; }
+
+[data-theme='light'] .ts-clouds {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ts-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%);
+  color: #e0f2fe;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5), 0 0 10px rgba(96, 165, 250, 0.65);
+  transition: transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease, color 0.3s ease, box-shadow 0.3s ease;
+}
+
+[data-theme='light'] .ts-thumb {
+  transform: translateX(34px);
+  background: linear-gradient(135deg, #fde047 0%, #f59e0b 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.45), 0 0 12px rgba(253, 224, 71, 0.85);
+}
+
+.ts-icon {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  transition: opacity 0.25s ease, transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.ts-moon {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+.ts-sun {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.45);
+}
+
+[data-theme='light'] .ts-moon {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.45);
+}
+
+[data-theme='light'] .ts-sun {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
 @media (max-width: 720px) {
-  .auth-guardian {
+  .auth-guardian,
+  .bee-grip-hand {
     display: none;
   }
 }

@@ -317,6 +317,7 @@ function syncSettingsUi() {
   const isLight = state.theme === 'light';
   document.getElementById('theme-dark-btn')?.classList.toggle('is-active', !isLight);
   document.getElementById('theme-light-btn')?.classList.toggle('is-active', isLight);
+  document.getElementById('auth-theme-btn')?.setAttribute('aria-checked', String(isLight));
 
   const ar = document.getElementById('setting-autorotate');
   const sp = document.getElementById('setting-speed');
