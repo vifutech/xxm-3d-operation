@@ -201,6 +201,25 @@ export function formatDueDisplay(val, short = false) {
   return m[4] ? `${datePart} ${m[4]}` : datePart;
 }
 
+export function formatMailTag(task) {
+  if (!task) return 'Mail';
+  const rawWho = `${task.shift || ''} ${task.assignee || ''}`.trim();
+  let who = '';
+  if (/vũ/i.test(rawWho)) who = 'A. Vũ';
+  else if (/hưng/i.test(rawWho)) who = 'A. Hưng';
+  else if (task.shift) who = String(task.shift).replace(/_(PQĐ|QĐ)$/i, '').trim();
+  else if (task.assignee) who = String(task.assignee).trim();
+
+  let when = '';
+  if (task.createdAt) {
+    const d = new Date(task.createdAt);
+    if (!Number.isNaN(d.getTime())) {
+      when = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+  }
+  return ['Mail', who, when].filter(Boolean).join(' • ');
+}
+
 export function isTaskOverdue(task) {
   if (!task || task.status === 'done' || !task.dueDate) return false;
   const raw = String(task.dueDate).trim();

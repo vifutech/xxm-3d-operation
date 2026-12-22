@@ -2,6 +2,8 @@
   "apps_script_url": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
   "bridge_api_key": "REPLACE_WITH_LONG_RANDOM_SECRET_MATCHING_SCRIPT_PROPERTIES",
   "interval_hours": 2,
+  "telemetry_interval_minutes": 15,
+  "outlook_interval_minutes": 120,
   "lookback_days": 7,
   "telemetry_enabled": true,
   "telemetry_cdp_port": 9222,

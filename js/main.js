@@ -25,6 +25,7 @@ import {
   escapeHtml,
   formatClock,
   formatDueDisplay,
+  formatMailTag,
   getCurrentShiftInfo,
   initVicemLogos,
   isTaskOverdue,
@@ -466,7 +467,7 @@ function renderNodeDrawer(nodeId) {
             <div class="task-card-foot">
               <div class="task-card-tags">
                 ${t.priority === 'high' ? `<span class="tag tag-high">Gấp</span>` : ''}
-                ${isMail ? `<span class="tag tag-outlook">Mail</span>` : (t.source === 'zalo' ? `<span class="tag">Zalo</span>` : '')}
+                ${isMail ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : (t.source === 'zalo' ? `<span class="tag">Zalo</span>` : '')}
                 ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}">${escapeHtml(t.aiAgent)}</span>` : ''}
                 ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(dateText)}</span>` : (dateText ? `<span class="tag">${escapeHtml(dateText)}</span>` : '')}
               </div>

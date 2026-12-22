@@ -1160,18 +1160,25 @@ def main() -> int:
         return 1
 
     config = load_json(args.config)
-    interval_hours = max(0.5, float(config.get("interval_hours", 2)))
+    tele_mins = max(1, int(config.get("telemetry_interval_minutes", 15)))
+    mail_mins = max(15, int(config.get("outlook_interval_minutes", float(config.get("interval_hours", 2)) * 60)))
 
     if args.serve:
         port = int(config.get("local_server_port", 8788))
 
         def _periodic_loop() -> None:
-            interval_sec = interval_hours * 3600
-            log(f"Luồng đồng bộ nền đã bật (chu kỳ {interval_hours:g} giờ / {int(interval_hours * 60)} phút).")
+            tele_sec = tele_mins * 60
+            mail_sec = mail_mins * 60
+            last_mail_ts = time.monotonic()
+            log(f"Luồng đồng bộ nền đã bật: XHQ/Xe chờ mỗi {tele_mins} phút (giữ phiên đăng nhập) • Mail BQD mỗi {mail_mins} phút.")
             while True:
-                time.sleep(interval_sec)
+                time.sleep(tele_sec)
                 try:
-                    run_sync_cycle(config, args.state, dry_run=False)
+                    now_ts = time.monotonic()
+                    due_mail = (now_ts - last_mail_ts) >= mail_sec
+                    run_sync_cycle(config, args.state, dry_run=False, skip_outlook=(not due_mail))
+                    if due_mail:
+                        last_mail_ts = now_ts
                 except Exception as exc:
                     log(f"Lỗi vòng đồng bộ nền: {exc}")
 
@@ -1187,13 +1194,18 @@ def main() -> int:
         return 0
 
     if args.daemon and not args.once:
-        log(f"Khởi động cầu nối chế độ định kỳ (mỗi {interval_hours} giờ).")
+        log(f"Khởi động cầu nối định kỳ: XHQ/Xe chờ mỗi {tele_mins} phút • Mail BQD mỗi {mail_mins} phút.")
+        last_mail_ts = 0.0
         while True:
             try:
-                run_sync_cycle(config, args.state, dry_run=args.dry_run)
+                now_ts = time.monotonic()
+                due_mail = (now_ts - last_mail_ts) >= (mail_mins * 60)
+                run_sync_cycle(config, args.state, dry_run=args.dry_run, skip_outlook=(not due_mail))
+                if due_mail:
+                    last_mail_ts = now_ts
             except Exception as exc:
                 log(f"Lỗi vòng đồng bộ: {exc}")
-            time.sleep(interval_hours * 3600)
+            time.sleep(tele_mins * 60)
     else:
         run_sync_cycle(config, args.state, dry_run=args.dry_run)
     return 0

@@ -3,7 +3,7 @@
  */
 
 import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js';
-import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
+import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
 import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
@@ -297,7 +297,7 @@ export function renderKanbanBoard(onMoveToast) {
             <div class="task-card-tags">
               ${showNodeTag ? `<span class="tag">${escapeHtml(node.shortName || node.name)}</span>` : ''}
               ${showPriorityTag ? `<span class="tag tag-${escapeHtml(t.priority)}">${priorityLabel(t.priority)}</span>` : ''}
-              ${showSourceTag ? (isMailSource(t.source) ? `<span class="tag tag-outlook">Mail</span>` : `<span class="tag">Zalo</span>`) : ''}
+              ${showSourceTag ? (isMailSource(t.source) ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : `<span class="tag">Zalo</span>`) : ''}
               ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}" title="${escapeHtml(aiActionLabel(t.aiAction))}">${t.aiStatus === 'running' ? '⚡ ' : ''}${escapeHtml(t.aiAgent)}</span>` : ''}
               ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : '')}
             </div>
