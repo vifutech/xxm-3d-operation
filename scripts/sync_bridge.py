@@ -416,14 +416,17 @@ def ensure_portal_tab_and_login(
     port: int,
 ) -> Optional[str]:
     """Đảm bảo chỉ có 1 tab portal trong trình duyệt ẩn và tự đăng nhập (hỗ trợ XHQ NTLM, NMBP, QLGH động ?session=)."""
-    if config.get("headless_browser", True):
+    is_headless = bool(config.get("headless_browser", True))
+    if is_headless:
         if not ensure_headless_browser(port):
             return None
+
+    open_url = XHQ_DIRECT_REPORT_URL if (portal_key == "xhq" and is_headless) else target_url
 
     kept = dedupe_portal_tabs(host_substr, port)
     ws = kept.get("webSocketDebuggerUrl") if kept else None
     if not ws:
-        if not open_cdp_tab(target_url, port):
+        if not open_cdp_tab(open_url, port):
             return None
         for _ in range(20):
             time.sleep(0.45)
@@ -442,42 +445,69 @@ def ensure_portal_tab_and_login(
     # Trường hợp đặc biệt: XHQ dùng HTTP NTLM/Negotiate (401 Unauthorized)
     # Trên trình duyệt ẩn (headless), mở trực tiếp ReportViewer.aspx để không bị kẹt iframe rỗng trong /indx/sv/
     if portal_key == "xhq":
-        is_headless = bool(config.get("headless_browser", True))
         direct_url = XHQ_DIRECT_REPORT_URL if is_headless else target_url
         c = None
         need_nav = False
+        already_has_report = False
         try:
             c = CDPClient(ws, timeout=15)
-            state_xhq = c.eval_js(
-                r"""(() => {
-                  const ifr = document.querySelector('iframe');
-                  let ifrLen = 0;
-                  try { ifrLen = ifr && ifr.contentDocument && ifr.contentDocument.body ? ifr.contentDocument.body.innerText.length : 0; } catch (e) {}
-                  return {
-                    href: location.href || '',
-                    title: document.title || '',
-                    text: (document.body && document.body.innerText || '').slice(0, 600),
-                    hasReport: /NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test((document.body && document.body.innerText) || ''),
-                    ifrLen
-                  };
-                })()"""
-            ) or {}
+            probe_js = r"""(() => {
+              const ifr = document.querySelector('iframe');
+              let ifrLen = 0;
+              try { ifrLen = ifr && ifr.contentDocument && ifr.contentDocument.body ? ifr.contentDocument.body.innerText.length : 0; } catch (e) {}
+              const bodyTxt = (document.body && document.body.innerText) || '';
+              return {
+                href: location.href || '',
+                title: document.title || '',
+                text: bodyTxt.slice(0, 600),
+                hasReport: /NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test(bodyTxt),
+                ifrLen
+              };
+            })()"""
+            state_xhq = c.eval_js(probe_js) or {}
             t_low = (state_xhq.get("title", "") + " " + state_xhq.get("text", "")).lower()
             h_low = state_xhq.get("href", "").lower()
+
+            # Nếu đã ở ReportViewer.aspx nhưng đang render (chưa có 401 và chưa có hasReport), chờ tối đa 6s
+            if "reportviewer.aspx" in h_low and "401" not in t_low and "unauthorized" not in t_low and not state_xhq.get("hasReport"):
+                for _ in range(12):
+                    time.sleep(0.5)
+                    state_xhq = c.eval_js(probe_js) or {}
+                    t_low = (state_xhq.get("title", "") + " " + state_xhq.get("text", "")).lower()
+                    h_low = state_xhq.get("href", "").lower()
+                    if state_xhq.get("hasReport") or "401" in t_low or "unauthorized" in t_low or h_low.startswith("chrome-error"):
+                        break
+
+            already_has_report = bool(state_xhq.get("hasReport"))
             if "401" in t_low or "unauthorized" in t_low or h_low.startswith("chrome-error"):
                 need_nav = True
-            elif is_headless and not state_xhq.get("hasReport"):
+            elif is_headless and "reportviewer.aspx" not in h_low:
                 need_nav = True
-            elif (not is_headless) and state_xhq.get("ifrLen", 0) < 100 and not state_xhq.get("hasReport"):
-                need_nav = True
+
+            # Nếu đang ở sẵn ReportViewer.aspx với báo cáo đã tải (lần poll 15p tiếp theo), bấm Refresh hoặc reload để lấy số mới
+            if is_headless and (not need_nav) and "reportviewer.aspx" in h_low and already_has_report:
+                try:
+                    clicked_refresh = c.eval_js(
+                        r"""(() => {
+                          const btn = document.querySelector('input[title*="Refresh" i], a[title*="Refresh" i], input[alt*="Refresh" i]');
+                          if (btn) { btn.click(); return true; }
+                          return false;
+                        })()"""
+                    )
+                    if not clicked_refresh:
+                        c.eval_js("location.reload()")
+                except Exception:
+                    pass
+                time.sleep(2.5)
         except Exception:
             need_nav = True
         finally:
             if c:
                 c.close()
 
-        if need_nav and username and password:
-            log(f"XHQ đang mở & xác thực NTLM trực tiếp ReportViewer...")
+        # Chỉ chạy navigate_with_http_auth khi ở chế độ headless (không đụng tab Cốc Cốc fallback 9222)
+        if is_headless and need_nav and username and password:
+            log("XHQ đang mở & xác thực NTLM trực tiếp ReportViewer...")
             res_auth = navigate_with_http_auth(ws, direct_url, username, password, max_wait=16.0)
             log(f"XHQ navigate_with_http_auth: {res_auth}")
             time.sleep(2.0)
@@ -508,6 +538,7 @@ def ensure_portal_tab_and_login(
                     else el.value = val;
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                     el.dispatchEvent(new Event('change', { bubbles: true }));
+                    el.dispatchEvent(new Event('blur', { bubbles: true }));
                   };
                   let userEl = null, pwEl = null, btn = null;
                   if (portal === 'qlgh') {
@@ -519,8 +550,6 @@ def ensure_portal_tab_and_login(
                     pwEl = document.getElementById('Password');
                     const rem = document.getElementById('RememberMe');
                     if (rem && rem.type === 'checkbox') rem.checked = true;
-                    btn = Array.from(document.querySelectorAll('button, input[type="submit"]'))
-                      .find(b => /đăng nhập|login/i.test((b.innerText || b.value || '').trim()));
                   }
                   if (!pwEl) {
                     pwEl = Array.from(document.querySelectorAll('input[type="password"]'))
@@ -535,12 +564,16 @@ def ensure_portal_tab_and_login(
                   if (!userEl) return 'no_user';
                   setVal(userEl, u);
                   setVal(pwEl, p);
+                  if (portal === 'nmbp' && form.tagName === 'FORM') {
+                    HTMLFormElement.prototype.submit.call(form);
+                    return 'native_submitted';
+                  }
                   if (!btn) {
                     btn = Array.from(form.querySelectorAll('button, input[type="submit"], a.btn, .t-Button'))
                       .find(b => b.type === 'submit' || /đăng nhập|login|sign in|log in/i.test((b.innerText || b.value || '').trim()));
                   }
                   if (btn) { btn.click(); return 'clicked'; }
-                  if (form.tagName === 'FORM') { form.submit(); return 'submitted'; }
+                  if (form.tagName === 'FORM') { HTMLFormElement.prototype.submit.call(form); return 'submitted'; }
                   return 'filled_only';
                 })("""
                 + json.dumps(portal_key)
@@ -552,21 +585,48 @@ def ensure_portal_tab_and_login(
             )
             action_res = c.eval_js(login_js)
             log(f"Kết quả gửi form đăng nhập {portal_key.upper()}: {action_res}")
-            for _ in range(16):
+            logged_in = False
+            for _ in range(24):
                 time.sleep(0.5)
-                still_pw = c.eval_js("!!document.querySelector('input[type=\"password\"]')")
-                if not still_pw:
-                    break
-            # Fallback cho NMBP nếu click button chưa submit do validation/handler
-            if portal_key == "nmbp" and c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
-                c.eval_js("(() => { const f = document.querySelector('form.signin-form, form'); if (f) f.submit(); })()")
-                for _ in range(16):
-                    time.sleep(0.5)
-                    if not c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
-                        break
-            time.sleep(1.5)
-            if c.eval_js("!!document.querySelector('input[type=\"password\"]')"):
-                log(f"CẢNH BÁO: {portal_key.upper()} vẫn còn ở trang đăng nhập — kiểm tra lại tài khoản/mật khẩu.")
+                try:
+                    state_login = c.eval_js(
+                        """(() => ({
+                          href: location.href || '',
+                          hasPw: !!document.querySelector('input[type="password"]')
+                        }))()"""
+                    ) or {}
+                    href_chk = str(state_login.get("href") or "").lower()
+                    has_pw_chk = bool(state_login.get("hasPw"))
+                    if portal_key == "nmbp":
+                        if "auth/login" not in href_chk and not has_pw_chk:
+                            logged_in = True
+                            break
+                    else:
+                        if not has_pw_chk:
+                            logged_in = True
+                            break
+                except Exception:
+                    # Execution context destroyed khi trình duyệt đang chuyển trang -> tiếp tục chờ
+                    continue
+            time.sleep(1.0)
+            if not logged_in:
+                try:
+                    still_pw = bool(c.eval_js("!!document.querySelector('input[type=\"password\"]')"))
+                except Exception:
+                    still_pw = False
+                if still_pw:
+                    err_txt = ""
+                    try:
+                        err_txt = str(c.eval_js(
+                            """(() => Array.from(document.querySelectorAll('.validation-summary-errors, .text-danger, .alert'))
+                              .map(e => (e.innerText || '').trim()).filter(Boolean).join(' | '))()"""
+                        ) or "")
+                    except Exception:
+                        pass
+                    if err_txt:
+                        log(f"CẢNH BÁO: {portal_key.upper()} vẫn còn ở trang đăng nhập ({err_txt[:180]})")
+                    else:
+                        log(f"CẢNH BÁO: {portal_key.upper()} vẫn còn ở trang đăng nhập — kiểm tra lại tài khoản/mật khẩu.")
 
         # Sau khi đăng nhập (hoặc đang giữ session sống), điều hướng đúng trang đích & xử lý ?session= động của QLGH
         href_now = str(c.eval_js("location.href || ''") or "")
@@ -576,10 +636,18 @@ def ensure_portal_tab_and_login(
             log(f"QLGH sau đăng nhập đang ở trang khác — tự chuyển sang {dest}")
             c.eval_js(f"location.href = {json.dumps(dest)}")
             time.sleep(2.5)
-        elif portal_key == "nmbp" and "auth/login" not in href_now.lower() and "danhsach" not in href_now.lower():
-            log("NMBP sau đăng nhập đang ở trang khác — tự chuyển sang /DanhSach/index")
-            c.eval_js("location.href = '/DanhSach/index'")
-            time.sleep(2.5)
+        elif portal_key == "nmbp" and "auth/login" not in href_now.lower():
+            if "danhsach" not in href_now.lower():
+                log("NMBP sau đăng nhập đang ở trang khác — tự chuyển sang /DanhSach/index")
+                c.eval_js("location.href = '/DanhSach/index'")
+            for _ in range(16):
+                try:
+                    ready = bool(c.eval_js("!!(window.list_xt && list_xt.$data && Array.isArray(list_xt.$data.data))"))
+                    if ready:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
 
         kept = dedupe_portal_tabs(host_substr, port)
         if kept:
@@ -646,12 +714,31 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
 
     today_dmy = dt.datetime.now().strftime("%d/%m/%Y")
     js = r"""(async (todayDmy) => {
-      const href = location.href || '';
-      const titleLow = (document.title || '').toLowerCase();
-      const bodyLow = ((document.body && document.body.innerText) || '').slice(0, 400).toLowerCase();
-      const hasPwd = !!document.querySelector('input[type="password"]');
-      if (hasPwd || /login|signin/i.test(href) || titleLow.includes('401') || bodyLow.includes('401 - unauthorized') || href.startsWith('chrome-error')) {
+      const checkAuthFail = () => {
+        const href = location.href || '';
+        const titleLow = (document.title || '').toLowerCase();
+        const bodyLow = ((document.body && document.body.innerText) || '').slice(0, 400).toLowerCase();
+        const hasPwd = !!document.querySelector('input[type="password"]');
+        return hasPwd || /login|signin/i.test(href) || titleLow.includes('401') || bodyLow.includes('401 - unauthorized') || href.startsWith('chrome-error');
+      };
+
+      if (checkAuthFail()) {
         return JSON.stringify({ status: 'login_required', note: 'Cần tài khoản XHQ (NTLM) — nhập ở bảng Quản lý tồn' });
+      }
+
+      // Chờ SSRS ReportViewer.aspx render xong (tối đa 12s)
+      if (/ReportViewer\.aspx/i.test(location.pathname || '')) {
+        const deadline = Date.now() + 12000;
+        while (Date.now() < deadline) {
+          if (checkAuthFail()) {
+            return JSON.stringify({ status: 'login_required', note: 'Cần tài khoản XHQ (NTLM) — nhập ở bảng Quản lý tồn' });
+          }
+          const t = (document.body && document.body.innerText) || '';
+          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test(t) && /T[ồo]n\s*cu[ốo]i/i.test(t)) {
+            break;
+          }
+          await new Promise(r => setTimeout(r, 500));
+        }
       }
 
       function parseDoc(doc) {
@@ -681,8 +768,8 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
         for (const r of rows) {
           const cells = Array.from(r.children).map(c => (c.innerText || '').trim().replace(/\s+/g, ' '));
           const joined = cells.join(' ');
-          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test(joined) && cells.length <= 4) { inClinker = true; continue; }
-          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*XI\s*M[ĂA]NG/i.test(joined) && cells.length <= 4) { inClinker = false; }
+          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test(joined) && joined.length < 120) { inClinker = true; continue; }
+          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*XI\s*M[ĂA]NG/i.test(joined) && joined.length < 120) { inClinker = false; continue; }
           if (inClinker && cells.length >= 6 && cells.length <= 16) {
             if (/^T[ổo]ng/i.test(cells[0]) || /^T[ổo]ng/i.test(cells[1] || '')) continue;
             const firstNum = parseNum(cells[0]);
@@ -696,7 +783,6 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
 
         // Fallback regex cho Clinker nếu HTML4.0 gộp bảng khác
         if (res.clinkerTonCuoi === null) {
-          const m = fullTxt.match(/4\d,\d{3}\.\d{3}|[1-9]\d{1,2},\d{3}\.\d{3}/g);
           const idxClk = fullTxt.search(/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i);
           const idxXm = fullTxt.search(/NH[ẬA]P\s*-\s*XU[ẤA]T\s*XI\s*M[ĂA]NG/i);
           if (idxClk >= 0) {
@@ -710,10 +796,11 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
         let inStock = false;
         for (const r of rows) {
           const cells = Array.from(r.children).map(c => (c.innerText || '').trim().replace(/\s+/g, ' '));
-          if (cells.length > 8) continue;
           const joined = cells.join(' ');
-          if (/T[ồo]n\s*xi\s*m[ăa]ng\s*\(t[ấa]n\)/i.test(joined)) { inStock = true; continue; }
+          // Kiểm tra tiêu đề TRƯỚC bộ lọc cells.length > 8 (trong ReportViewer.aspx hàng tiêu đề có 14 cell)
+          if (/T[ồo]n\s*xi\s*m[ăa]ng\s*\(t[ấa]n\)/i.test(joined) && joined.length < 160) { inStock = true; continue; }
           if (inStock) {
+            if (cells.length > 8) continue;
             if (/^Nh[ậa]p\b/i.test(cells[0]) && cells.length >= 5) {
               const tot = parseNum(cells[cells.length - 1]);
               if (tot !== null && tot > 100) res.xmTongTonCuoi = tot;
@@ -741,28 +828,37 @@ def collect_xhq_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = N
       }
 
       // 2. Đọc trực tiếp từ iframe ReportViewer đang mở (khi dùng /indx/sv/ trên Cốc Cốc 9222)
-      const ifr = document.querySelector('iframe');
-      if (ifr && ifr.contentDocument) {
-        const parsed = parseDoc(ifr.contentDocument);
-        if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
-          return JSON.stringify({ status: 'ok', method: 'iframe_dom', data: parsed });
+      // Bỏ qua khi đang ở ReportViewer.aspx để tránh đọc nhầm iframe nội bộ của SSRS (ReportViewerControl_...)
+      if (!/ReportViewer\.aspx/i.test(location.pathname || '')) {
+        const ifr = document.querySelector('iframe');
+        if (ifr && ifr.contentDocument) {
+          const parsed = parseDoc(ifr.contentDocument);
+          if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
+            return JSON.stringify({ status: 'ok', method: 'iframe_dom', data: parsed });
+          }
+          return JSON.stringify({ status: 'parse_error', note: 'Iframe XHQ chưa tải xong bảng Tồn cuối' });
         }
-        return JSON.stringify({ status: 'parse_error', note: 'Iframe XHQ chưa tải xong bảng Tồn cuối' });
       }
 
-      // 3. Fallback: fetch HTML4.0 cùng origin báo cáo hôm nay
+      // 3. Fallback: fetch HTML4.0 cùng origin báo cáo hôm nay (có timeout 8s để không bao giờ treo)
       try {
         const url = '/ReportServer?%2fNH%C3%80+M%C3%81Y+B%C3%8CNH+PH%C6%AF%E1%BB%9AC%2fB%C3%A1o+c%C3%A1o+s%E1%BA%A3n+xu%E1%BA%A5t+c%C3%A1c+ph%C3%A2n+x%C6%B0%E1%BB%9Fng%2fBC_CA_PXXM&rs:Command=Render&rs:Format=HTML4.0&Date=' + encodeURIComponent(todayDmy);
-        const resp = await fetch(url, { credentials: 'include' });
-        if (resp.ok) {
-          const html = await resp.text();
-          if (html && html.includes('NHẬP - XUẤT') && !/type=["']password["']/i.test(html)) {
-            const doc = new DOMParser().parseFromString(html, 'text/html');
-            const parsed = parseDoc(doc);
-            if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
-              return JSON.stringify({ status: 'ok', method: 'fetch_html4', data: parsed });
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const resp = await fetch(url, { credentials: 'include', signal: ctrl.signal });
+          if (resp.ok) {
+            const html = await resp.text();
+            if (html && html.includes('NHẬP - XUẤT') && !/type=["']password["']/i.test(html)) {
+              const doc = new DOMParser().parseFromString(html, 'text/html');
+              const parsed = parseDoc(doc);
+              if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
+                return JSON.stringify({ status: 'ok', method: 'fetch_html4', data: parsed });
+              }
             }
           }
+        } finally {
+          clearTimeout(tid);
         }
       } catch (e) {}
 
@@ -812,7 +908,7 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         portal_info["note"] = "Không khởi tạo được tab ngầm NMBP"
         return portal_info, q
 
-    js = r"""(async () => {
+    check_js = r"""(() => {
       const href = location.href || '';
       if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
         return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
@@ -823,7 +919,17 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
       try {
         if (typeof list_xt.loadSignalR === 'function') list_xt.loadSignalR();
       } catch (e) {}
-      await new Promise(r => setTimeout(r, 900));
+      return JSON.stringify({ status: 'ready' });
+    })()"""
+
+    read_js = r"""(() => {
+      const href = location.href || '';
+      if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
+        return JSON.stringify({ status: 'login_required', note: 'Đăng nhập NMBP chưa thành công — kiểm tra lại tài khoản/mật khẩu' });
+      }
+      if (!window.list_xt || !list_xt.$data || !Array.isArray(list_xt.$data.data)) {
+        return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
+      }
 
       const rows = (list_xt.$data.data || []).filter(r => r && r.deleted !== true && r.actived !== false);
       const parseVeh = (s) => {
@@ -864,7 +970,15 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     c = None
     try:
         c = CDPClient(ws, timeout=20)
-        raw = c.eval_js(js)
+        raw0 = c.eval_js(check_js)
+        res0 = json.loads(raw0) if raw0 else {}
+        if res0.get("status") != "ready":
+            portal_info["status"] = res0.get("status", "error")
+            portal_info["note"] = res0.get("note", "")
+            return portal_info, q
+
+        time.sleep(1.0)
+        raw = c.eval_js(read_js)
         res = json.loads(raw) if raw else {}
         status = res.get("status", "error")
         portal_info["status"] = status
@@ -911,24 +1025,32 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
         portal_info["note"] = "Không khởi tạo được tab ngầm QLGH"
         return portal_info, q
 
-    js = r"""(async () => {
+    trigger_js = r"""(() => {
       const href = location.href || '';
       if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
         return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
       }
-      const txt0 = document.body.innerText || '';
+      const txt0 = (document.body && document.body.innerText) || '';
       if (!/Bãi chờ nhận hàng/i.test(txt0)) {
         return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
       }
-
-      // Bấm nút Tải lại nếu có để lấy số mới nhất
       const btn = Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
       if (btn) {
         try { btn.click(); } catch (e) {}
-        await new Promise(r => setTimeout(r, 1500));
+        return JSON.stringify({ status: 'reloading' });
       }
+      return JSON.stringify({ status: 'ready' });
+    })()"""
 
-      const txt = document.body.innerText || '';
+    read_js = r"""(() => {
+      const href = location.href || '';
+      if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
+        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
+      }
+      const txt = (document.body && document.body.innerText) || '';
+      if (!/Bãi chờ nhận hàng/i.test(txt)) {
+        return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
+      }
       const lines = txt.split('\n').map(l => l.trim()).filter(Boolean);
 
       const getAfter = (labelRe) => {
@@ -979,7 +1101,17 @@ def collect_qlgh_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     c = None
     try:
         c = CDPClient(ws, timeout=20)
-        raw = c.eval_js(js)
+        raw0 = c.eval_js(trigger_js)
+        res0 = json.loads(raw0) if raw0 else {}
+        st0 = res0.get("status", "error")
+        if st0 in ("login_required", "wrong_page"):
+            portal_info["status"] = st0
+            portal_info["note"] = res0.get("note", "")
+            return portal_info, q
+        if st0 == "reloading":
+            time.sleep(2.0)
+
+        raw = c.eval_js(read_js)
         res = json.loads(raw) if raw else {}
         status = res.get("status", "error")
         portal_info["status"] = status
