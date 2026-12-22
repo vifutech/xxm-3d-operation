@@ -1,19 +1,40 @@
-﻿# Đăng ký lịch tự động kiểm tra mail Outlook & ổ Z: (mặc định mỗi 30 phút)
+﻿# Cài tự khởi động cầu nối ngầm cùng Windows (KHÔNG cần quyền Administrator)
+# Tiến trình `sync_bridge.py --serve` vừa tự đồng bộ Outlook + XHQ/NMBP/QLGH theo chu kỳ
+# (mặc định 120 phút), vừa mở API cục bộ 127.0.0.1:8788 cho nút "Quét ngay" / "Mở cổng".
 param(
-    [int]$IntervalMinutes = 30
+    [int]$IntervalMinutes = 120
 )
 
-$taskName = "XXM_3D_OPERATION_SyncBridge"
-$scriptPath = "e:\VAN PHU\NMBP-FACTORY\vicem-3d-operational-hub\scripts\sync_bridge.py"
+$baseDir = "e:\VAN PHU\NMBP-FACTORY\vicem-3d-operational-hub"
+$scriptPath = Join-Path $baseDir "scripts\sync_bridge.py"
+$configPath = Join-Path $baseDir "scripts\bridge_config.json"
 $pythonExe = "C:\Users\user2\AppData\Local\Python\bin\pythonw.exe"
 if (-not (Test-Path $pythonExe)) {
     $pythonExe = "C:\Users\user2\AppData\Local\Python\bin\python.exe"
 }
 
-$action = New-ScheduledTaskAction -Execute $pythonExe -Argument "`"$scriptPath`" --once" -WorkingDirectory "e:\VAN PHU\NMBP-FACTORY\vicem-3d-operational-hub"
-$triggerLogon = New-ScheduledTaskTrigger -AtLogOn
-$triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+if (Test-Path $configPath) {
+    try {
+        $cfg = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cfg.interval_hours = [Math]::Round($IntervalMinutes / 60.0, 2)
+        $jsonOut = $cfg | ConvertTo-Json -Depth 10
+        [System.IO.File]::WriteAllText($configPath, $jsonOut, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "Đã cập nhật interval_hours = $($cfg.interval_hours) trong bridge_config.json."
+    } catch {
+        Write-Warning "Không cập nhật được bridge_config.json: $_"
+    }
+}
 
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($triggerLogon, $triggerRepeat) -Settings $settings -Force
-Write-Host "Đã đăng ký tác vụ tự động '$taskName' (lặp mỗi $IntervalMinutes phút)."
+$startupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
+if (-not (Test-Path $startupDir)) {
+    New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
+}
+$vbsPath = Join-Path $startupDir "XXM_3D_OPERATION_SyncBridge.vbs"
+$vbsContent = @"
+Set sh = CreateObject("WScript.Shell")
+sh.CurrentDirectory = "$baseDir"
+sh.Run """$pythonExe"" ""$scriptPath"" --serve", 0, False
+"@
+
+[System.IO.File]::WriteAllText($vbsPath, $vbsContent, [System.Text.Encoding]::ASCII)
+Write-Host "Đã tạo launcher khởi động ngầm: $vbsPath (chu kỳ $IntervalMinutes phút)."

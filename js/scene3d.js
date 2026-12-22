@@ -506,6 +506,8 @@ export class VicemScene3D {
     this.targetPitchRad = this.cameraPitchRad;
     this.leftInset = 0;
     this.targetLeftInset = 0;
+    this.rightInset = 0;
+    this.targetRightInset = 0;
     this.topInset = 82;
     this.userZoomed = false;
 
@@ -974,7 +976,7 @@ export class VicemScene3D {
   _computeIdealDistance(count) {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const availW = Math.max(320, w - this.targetLeftInset);
+    const availW = Math.max(320, w - this.targetLeftInset - this.targetRightInset);
     const availH = Math.max(320, h - this.topInset - 44);
     const fill = 0.8; // Chiếm ~80% vùng hiển thị trống ở giữa
 
@@ -1763,21 +1765,27 @@ export class VicemScene3D {
   }
 
   setLeftInset(px) {
-    this.targetLeftInset = Math.max(0, Number(px) || 0);
-    if (this.leftInset === 0 && this.targetLeftInset > 0) {
-      // Lần đầu mở app: áp dụng ngay để không bị giật khung hình từ lệch sang giữa
+    this.setViewportInsets(px, this.targetRightInset);
+  }
+
+  setViewportInsets(leftPx, rightPx) {
+    this.targetLeftInset = Math.max(0, Number(leftPx) || 0);
+    this.targetRightInset = Math.max(0, Number(rightPx) || 0);
+    const firstSnap = (this.leftInset === 0 && this.targetLeftInset > 0) || (this.rightInset === 0 && this.targetRightInset > 0);
+    if (firstSnap) {
       this.leftInset = this.targetLeftInset;
+      this.rightInset = this.targetRightInset;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this._applyCameraFrustum(w, h);
     }
-    this._fitToViewport(false);
+    this._fitToViewport(firstSnap);
   }
 
   _applyCameraFrustum(w, h) {
     if (!w || !h) return;
-    // Căn chính giữa cả ngang (mép ngoài sidebar -> mép phải) và dọc (dưới header -> trên thanh gợi ý đáy)
-    const offsetX = this.leftInset > 0.5 ? -this.leftInset * 0.5 : 0;
+    // Căn chính giữa cả ngang (mép ngoài sidebar trái -> mép trái bảng XHQ phải) và dọc
+    const offsetX = (this.rightInset - this.leftInset) * 0.5;
     const offsetY = -(this.topInset - 36) * 0.5;
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
     this.camera.updateProjectionMatrix();
@@ -1841,8 +1849,9 @@ export class VicemScene3D {
     this.ringYaw += (this.targetRingYaw - this.ringYaw) * 0.1;
     this.cameraDistance += (this.targetCameraDistance - this.cameraDistance) * 0.1;
     this.cameraPitchRad += (this.targetPitchRad - this.cameraPitchRad) * 0.1;
-    if (Math.abs(this.targetLeftInset - this.leftInset) > 0.25) {
+    if (Math.abs(this.targetLeftInset - this.leftInset) > 0.25 || Math.abs(this.targetRightInset - this.rightInset) > 0.25) {
       this.leftInset += (this.targetLeftInset - this.leftInset) * 0.16;
+      this.rightInset += (this.targetRightInset - this.rightInset) * 0.16;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this._applyCameraFrustum(w, h);

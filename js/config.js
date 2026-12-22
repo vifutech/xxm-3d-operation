@@ -20,6 +20,61 @@ export const GEMINI_MODELS = [
   { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' }
 ];
 
+export const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8788';
+
+export const PORTAL_LINKS = [
+  {
+    id: 'xhq',
+    name: 'XHQ — BC_CA_PXXM',
+    desc: 'Tồn cuối Clinker & Xi măng (PCB40, XCN, C150)',
+    url: 'https://xhq.vicemhatien.vn/indx/sv/#::HaTien1/B%25C3%25ACnh%25C2%25A0Ph%25C6%25B0%25E1%25BB%259Bc/S%25E1%25BA%25A3n%25C2%25A0Xu%25E1%25BA%25A5t/Nghi%25E1%25BB%2581n%25C2%25A0Xi/BC_CA_PXXM/~BC_CA_PXXM_Report'
+  },
+  {
+    id: 'nmbp',
+    name: 'NMBP — Xếp tài cân',
+    desc: 'Xe chờ Tro bay & Xe chờ nhận Clinker (HT1 / Bán)',
+    url: 'https://nmbp.vicemhatien.vn/DanhSach/index'
+  },
+  {
+    id: 'qlgh',
+    name: 'QLGH — Bãi xuất hàng 3D',
+    desc: 'Xe chờ nhận Xi măng (Bao / Xá / thời gian chờ)',
+    url: 'https://qlgh.vicemhatien.com.vn/ords/r/ereport/ereport/bai-xuat-hang-3d'
+  }
+];
+
+export const DEFAULT_TELEMETRY = {
+  reportDate: '',
+  syncedAt: '',
+  portals: {
+    xhq: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' },
+    nmbp: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' },
+    qlgh: { status: 'unknown', note: 'Chờ đồng bộ từ máy trạm' }
+  },
+  inventory: {
+    clinkerTonCuoi: null,
+    xmPcb40TonCuoi: null,
+    xmXcnTonCuoi: null,
+    xmC150TonCuoi: null,
+    xmTongTonCuoi: null
+  },
+  queues: {
+    xeChoTroBay: null,
+    troBayDetail: '',
+    xeChoClinker: null,
+    clinkerHt1: null,
+    clinkerBan: null,
+    clinkerDetail: '',
+    xeChoXiMang: null,
+    xiMangDetail: '',
+    xiMangTongNhaMay: null,
+    xiMangDangNhan: null,
+    xiMangChoCanRa: null,
+    xiMangCho180p: null,
+    xiMangChoTB: ''
+  }
+};
+
 export const DEFAULT_AI_SKILLS = [
   {
     id: 'shift_report_mail',
@@ -32,7 +87,7 @@ export const DEFAULT_AI_SKILLS = [
       'Yêu cầu định dạng:',
       '1. Tiêu đề email rõ ngày và ca.',
       '2. Tóm tắt tình hình Khu Nghiền (Loesche LM35.3), mác sản xuất, độ mịn R0.09/Blaine, rung động/DP (ghi [CẦN BỔ SUNG] nếu thiếu số liệu).',
-      '3. Tình trạng 4 file báo cáo ổ Z: và danh sách công việc tồn đọng bàn giao ca sau (hiện có {{OPEN_TASKS}} việc mở).',
+      '3. Xác nhận 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng) và danh sách công việc tồn đọng bàn giao ca sau (hiện có {{OPEN_TASKS}} việc mở).',
       '4. Ghi chú từ thẻ công việc "{{TASK_TITLE}}": {{TASK_DESC}}'
     ].join('\n')
   },
@@ -43,7 +98,7 @@ export const DEFAULT_AI_SKILLS = [
     requireMailConfirm: false,
     prompt: [
       'Vai trò: Trợ lý tổng hợp số liệu ca sản xuất xi măng VICEM (Loesche LM35.3).',
-      'Mục tiêu: Tạo bản dự thảo báo cáo {{SHIFT}} ngày {{DATE}} ngắn gọn bằng gạch đầu dòng để đốc công rà soát.',
+      'Mục tiêu: Tạo bản dự thảo báo cáo {{SHIFT}} ngày {{DATE}} ngắn gọn bằng gạch đầu dòng, tham chiếu 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng).',
       'Ngữ cảnh công việc: "{{TASK_TITLE}}" — {{TASK_DESC}}.',
       'Lưu ý: Không bịa số đo; phần nào thiếu số liệu đánh dấu [CẦN BỔ SUNG]. Hiện còn {{OPEN_TASKS}} việc mở trên Kanban.'
     ].join('\n')
@@ -137,9 +192,24 @@ export function getCurrentShiftInfo(date = new Date(), shifts = DEFAULT_SHIFTS) 
   return shifts[2] || DEFAULT_SHIFTS[2];
 }
 
+export function formatDueDisplay(val, short = false) {
+  if (!val) return short ? '' : 'Chọn ngày & giờ...';
+  const raw = String(val).trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/);
+  if (!m) return raw;
+  const datePart = short ? `${m[3]}/${m[2]}` : `${m[3]}/${m[2]}/${m[1]}`;
+  return m[4] ? `${datePart} ${m[4]}` : datePart;
+}
+
 export function isTaskOverdue(task) {
   if (!task || task.status === 'done' || !task.dueDate) return false;
-  return String(task.dueDate).slice(0, 10) < getTodayIso();
+  const raw = String(task.dueDate).trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (m) {
+    const dueMs = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0).getTime();
+    return Number.isFinite(dueMs) && dueMs < Date.now();
+  }
+  return raw.slice(0, 10) < getTodayIso();
 }
 
 export function isEndOfMonthWindow(date = new Date()) {

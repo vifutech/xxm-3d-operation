@@ -322,7 +322,7 @@
       </div>
 
       <div class="header-center">
-        <button id="core-status-pill" type="button" class="shift-pill" title="Xem chi tiết ca trực & 4 file ổ Z:">
+        <button id="core-status-pill" type="button" class="shift-pill" title="Xem ca trực & thông số XHQ">
           <span id="header-live-dot" class="live-dot"></span>
           <strong id="header-shift-name">Ca --</strong>
           <span id="header-shift-clock">--:--</span>
@@ -370,6 +370,33 @@
 
     <button id="sidebar-expand-btn" type="button" class="sidebar-expand-btn glass-panel hidden" title="Mở thanh tổng quan">
       <i data-lucide="panel-left-open" class="ic-blue"></i>
+    </button>
+
+    <!-- Right Telemetry Panel (Thông số XHQ & Xe chờ) -->
+    <aside id="right-telemetry-panel" class="right-telemetry-panel glass-panel" aria-label="Thông số XHQ và xe chờ">
+      <div class="sidebar-head">
+        <span class="sidebar-title">
+          <i data-lucide="gauge" class="ic-cyan"></i>
+          <span>Thông số XHQ &amp; Xe chờ</span>
+        </span>
+        <div style="display:flex;gap:3px">
+          <button id="open-portals-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Kết nối / đăng nhập 1 lần các cổng web">
+            <i data-lucide="plug-zap" class="ic-yellow"></i>
+          </button>
+          <button id="telemetry-refresh-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Quét & cập nhật số ngay">
+            <i data-lucide="refresh-cw" class="ic-cyan"></i>
+          </button>
+          <button id="telemetry-collapse-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Thu gọn bảng thông số">
+            <i data-lucide="panel-right-close"></i>
+          </button>
+        </div>
+      </div>
+      <div id="telemetry-body" class="telemetry-body"></div>
+      <div id="telemetry-foot" class="telemetry-foot"></div>
+    </aside>
+
+    <button id="telemetry-expand-btn" type="button" class="telemetry-expand-btn glass-panel hidden" title="Mở bảng thông số XHQ & Xe chờ">
+      <i data-lucide="panel-right-open" class="ic-cyan"></i>
     </button>
 
     <!-- Standalone Floating Circular Neon Elon Musk AI Assistant (Bottom-Right) -->
@@ -428,9 +455,9 @@
   </section>
 
   <!-- ===================================================================== -->
-  <!-- 4. DRAWER: LÕI TRUNG TÂM (CA TRỰC & 4 FILE EXCEL Ổ Z:)                -->
+  <!-- 4. DRAWER: LÕI TRUNG TÂM (CA TRỰC & TÓM TẮT XHQ / XE CHỜ)              -->
   <!-- ===================================================================== -->
-  <section id="core-drawer" class="drawer glass-strong hidden" aria-label="Ca trực và ổ Z">
+  <section id="core-drawer" class="drawer glass-strong hidden" aria-label="Ca trực và thông số XHQ">
     <div class="drawer-head">
       <div>
         <h2><i data-lucide="radar" class="ic-blue"></i><span>Lõi điều hành ca trực</span></h2>
@@ -442,11 +469,11 @@
     </div>
     <div class="drawer-body">
       <div id="core-shift-cards" class="stats-row"></div>
-      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Trạng thái 4 file Excel báo cáo trên ổ Z:</div>
-      <div id="core-zfiles-detail" style="display:flex;flex-direction:column;gap:9px"></div>
+      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Thông số XHQ &amp; Xe chờ mới nhất:</div>
+      <div id="core-telemetry-detail" style="display:flex;flex-direction:column;gap:9px"></div>
     </div>
     <div class="drawer-foot">
-      <span style="font-size:0.74rem;color:var(--text-muted)">Cập nhật bởi cầu nối local <code>scripts/sync_bridge.py</code></span>
+      <span style="font-size:0.74rem;color:var(--text-muted)">Tự động quét mỗi 120 phút qua <code>sync_bridge.py</code></span>
       <button id="core-sync-btn" type="button" class="btn btn-sm">
         <i data-lucide="refresh-cw" class="ic-cyan"></i>
         <span>Tải lại dữ liệu</span>
@@ -669,7 +696,7 @@
             <div class="datepicker-wrap">
               <input id="task-due" type="hidden" />
               <button id="task-due-trigger" type="button" class="datepicker-trigger">
-                <span id="task-due-display">Chọn ngày...</span>
+                <span id="task-due-display">Chọn ngày &amp; giờ...</span>
                 <i data-lucide="calendar-days" class="ic-blue"></i>
               </button>
               <div id="task-calendar-pop" class="datepicker-popover hidden"></div>
@@ -842,6 +869,41 @@
             <span>Xác nhận tạo bản nháp</span>
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 9. MODAL: KẾT NỐI & ĐĂNG NHẬP 1 LẦN (XHQ / NMBP / QLGH)               -->
+  <!-- ===================================================================== -->
+  <div id="portal-connect-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card glass-strong">
+      <div class="drawer-head">
+        <div>
+          <h2><i data-lucide="plug-zap" class="ic-yellow"></i><span>Kết nối cổng dữ liệu XHQ / NMBP / QLGH</span></h2>
+          <p class="drawer-sub">Đăng nhập 1 lần trực tiếp trên Cốc Cốc máy trạm để cầu nối tự lấy số mỗi 120 phút</p>
+        </div>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="portal-connect-modal" title="Đóng">
+          <i data-lucide="x" class="ic-red"></i>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div id="portal-bridge-status" class="portal-bridge-banner"></div>
+        <div id="portal-connect-list" class="portal-connect-list"></div>
+        <div class="portal-security-note">
+          <i data-lucide="shield-check" class="ic-green"></i>
+          <span>Hệ thống <strong>không</strong> lưu mật khẩu của 3 cổng web này trên GitHub Pages hay Google Sheets. Phiên đăng nhập nằm an toàn ngay trong trình duyệt Cốc Cốc nội bộ máy trạm.</span>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button id="portal-open-all-btn" type="button" class="btn btn-sm">
+          <i data-lucide="external-link" class="ic-cyan"></i>
+          <span>Mở cả 3 cổng</span>
+        </button>
+        <button id="portal-refresh-now-btn" type="button" class="btn btn-sm btn-primary">
+          <i data-lucide="refresh-cw"></i>
+          <span>Quét &amp; cập nhật số ngay</span>
+        </button>
       </div>
     </div>
   </div>

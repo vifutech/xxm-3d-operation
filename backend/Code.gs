@@ -30,7 +30,8 @@ const SHEETS = {
   SHIFT3_MAIL: 'LICH_SU_MAIL_CA3',
   SYNC_LOG: 'NHAT_KY_DONG_BO',
   SKILLS: 'SKILL_AI',
-  CHATS: 'LICH_SU_HOI_THOAI'
+  CHATS: 'LICH_SU_HOI_THOAI',
+  TELEMETRY: 'THONG_SO_VAN_HANH'
 };
 
 const ALLOWED_GEMINI_MODELS = [
@@ -106,6 +107,12 @@ function doPost(e) {
       const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
       if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
       return jsonResponse_(handleBridgeSyncZFiles_(payload));
+    }
+
+    if (action === 'bridge_sync_telemetry') {
+      const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
+      if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
+      return jsonResponse_(handleBridgeSyncTelemetry_(payload));
     }
 
     // Mọi endpoint đọc/ghi của người dùng đều bắt buộc token phiên hợp lệ
@@ -215,10 +222,10 @@ function initDatabaseSheets() {
       ],
       [
         'khu-nghien', 'Khu Nghiền', 'Khu Nghiền',
-        'Máy nghiền đứng Loesche LM53.3 — PC40 / PCB40',
+        'Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40',
         '#22c55e', 'cog', 'khu-nghien.glb', 'mill-twin', 2, true,
         JSON.stringify([
-          'Máy nghiền đứng Loesche LM53.3 (PC40 / PCB40)',
+          'Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)',
           'Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung',
           'Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly'
         ])
@@ -435,6 +442,7 @@ function handleBootstrap_(user) {
   const kpiItems = readKpiItems_(ss);
   const skills = readSkills_(ss);
   const chatSessions = readChatSessions_(ss);
+  const telemetry = readTelemetry_(ss);
 
   const props = PropertiesService.getScriptProperties();
   return {
@@ -446,6 +454,7 @@ function handleBootstrap_(user) {
     kpiItems: kpiItems,
     skills: skills,
     chatSessions: chatSessions,
+    telemetry: telemetry,
     meta: {
       serverTime: new Date().toISOString(),
       timezone: Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh',
@@ -498,8 +507,10 @@ function handleUpsertTask_(payload, user) {
 
     if (rowIdx > 0) {
       sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+      sheet.getRange(rowIdx, 7).setNumberFormat('@');
     } else {
       sheet.appendRow(rowData);
+      sheet.getRange(sheet.getLastRow(), 7).setNumberFormat('@');
     }
 
     return {
@@ -594,7 +605,7 @@ function handleUpdateKpiItem_(payload, user) {
 }
 
 /* ============================================================================
- * 5. CẦU NỐI LOCAL (OUTLOOK DESKTOP + 4 FILE EXCEL Ổ Z:)
+ * 5. CẦU NỐI LOCAL (OUTLOOK DESKTOP + XHQ / NMBP / QLGH TELEMETRY)
  * ============================================================================ */
 
 function handleBridgeSyncOutlook_(payload) {
@@ -683,6 +694,94 @@ function handleBridgeSyncZFiles_(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleBridgeSyncTelemetry_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const t = payload.telemetry || {};
+    const ss = getSpreadsheet_();
+    const sheet = getOrCreateSheet_(ss, SHEETS.TELEMETRY);
+    const now = new Date().toISOString();
+    const inv = t.inventory || {};
+    const q = t.queues || {};
+    const portals = t.portals || {};
+
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(['key', 'label', 'value', 'unit', 'detail', 'source', 'status', 'updated_at']);
+    }
+
+    const fmtNum = function (v) {
+      return (v === null || v === undefined || v === '') ? '' : Number(v);
+    };
+
+    const rows = [
+      ['clinker_ton_cuoi', 'Tồn cuối Clinker', fmtNum(inv.clinkerTonCuoi), 'tấn', 'Ngày báo cáo: ' + (t.reportDate || '--'), 'XHQ', (portals.xhq && portals.xhq.status) || 'unknown', now],
+      ['xm_pcb40_ton_cuoi', 'Tồn cuối XM PCB40', fmtNum(inv.xmPcb40TonCuoi), 'tấn', '', 'XHQ', (portals.xhq && portals.xhq.status) || 'unknown', now],
+      ['xm_xcn_ton_cuoi', 'Tồn cuối XM XCN', fmtNum(inv.xmXcnTonCuoi), 'tấn', '', 'XHQ', (portals.xhq && portals.xhq.status) || 'unknown', now],
+      ['xm_c150_ton_cuoi', 'Tồn cuối XM C150', fmtNum(inv.xmC150TonCuoi), 'tấn', '', 'XHQ', (portals.xhq && portals.xhq.status) || 'unknown', now],
+      ['xm_tong_ton_cuoi', 'Tổng tồn cuối Xi măng', fmtNum(inv.xmTongTonCuoi), 'tấn', '', 'XHQ', (portals.xhq && portals.xhq.status) || 'unknown', now],
+      ['xe_cho_tro_bay', 'Xe chờ Tro bay', fmtNum(q.xeChoTroBay), 'xe', String(q.troBayDetail || ''), 'NMBP', (portals.nmbp && portals.nmbp.status) || 'unknown', now],
+      ['xe_cho_clinker', 'Xe chờ nhận Clinker', fmtNum(q.xeChoClinker), 'xe', String(q.clinkerDetail || ''), 'NMBP', (portals.nmbp && portals.nmbp.status) || 'unknown', now],
+      ['xe_cho_xi_mang', 'Xe chờ nhận Xi măng', fmtNum(q.xeChoXiMang), 'xe', String(q.xiMangDetail || ''), 'QLGH', (portals.qlgh && portals.qlgh.status) || 'unknown', now],
+      ['_meta_json', 'JSON snapshot đầy đủ', '', '', JSON.stringify({ reportDate: t.reportDate || '', syncedAt: t.syncedAt || now, portals: portals, inventory: inv, queues: q }).slice(0, 45000), 'bridge', 'ok', now]
+    ];
+
+    rows.forEach(function (rowData) {
+      const rowIdx = findRowByColumnValue_(sheet, 1, rowData[0]);
+      if (rowIdx > 0) sheet.getRange(rowIdx, 1, 1, rowData.length).setValues([rowData]);
+      else sheet.appendRow(rowData);
+    });
+
+    appendSyncLog_('telemetry_bridge', 'ok', 'XHQ=' + ((portals.xhq && portals.xhq.status) || '?') + ' NMBP=' + ((portals.nmbp && portals.nmbp.status) || '?') + ' QLGH=' + ((portals.qlgh && portals.qlgh.status) || '?'));
+    return { ok: true, syncedAt: now };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readTelemetry_(ss) {
+  const sheet = getOrCreateSheet_(ss, SHEETS.TELEMETRY);
+  if (sheet.getLastRow() <= 1) return null;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === '_meta_json') {
+      try {
+        return JSON.parse(String(rows[i][4] || '{}'));
+      } catch (_) {
+        break;
+      }
+    }
+  }
+  const map = {};
+  rows.forEach(function (r) {
+    const k = String(r[0] || '').trim();
+    if (k && k !== '_meta_json') map[k] = r;
+  });
+  const numOrNull = function (k) {
+    const r = map[k];
+    if (!r || r[2] === '' || r[2] === null || r[2] === undefined) return null;
+    const n = Number(r[2]);
+    return isNaN(n) ? null : n;
+  };
+  return {
+    reportDate: '',
+    syncedAt: '',
+    portals: {},
+    inventory: {
+      clinkerTonCuoi: numOrNull('clinker_ton_cuoi'),
+      xmPcb40TonCuoi: numOrNull('xm_pcb40_ton_cuoi'),
+      xmXcnTonCuoi: numOrNull('xm_xcn_ton_cuoi'),
+      xmC150TonCuoi: numOrNull('xm_c150_ton_cuoi'),
+      xmTongTonCuoi: numOrNull('xm_tong_ton_cuoi')
+    },
+    queues: {
+      xeChoTroBay: numOrNull('xe_cho_tro_bay'),
+      xeChoClinker: numOrNull('xe_cho_clinker'),
+      xeChoXiMang: numOrNull('xe_cho_xi_mang')
+    }
+  };
 }
 
 /* ============================================================================
@@ -1006,9 +1105,16 @@ function appendSyncLog_(source, status, detail) {
 function normalizeDateCell_(val) {
   if (!val) return '';
   if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
-    return Utilities.formatDate(val, Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+    const tz = Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh';
+    const hhmm = Utilities.formatDate(val, tz, 'HH:mm');
+    return hhmm !== '00:00'
+      ? Utilities.formatDate(val, tz, 'yyyy-MM-dd HH:mm')
+      : Utilities.formatDate(val, tz, 'yyyy-MM-dd');
   }
-  return String(val).trim().slice(0, 10);
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+  if (m) return m[1] + ' ' + m[2];
+  return s.slice(0, 10);
 }
 
 function normalizeDateTimeCell_(val) {

@@ -3,6 +3,9 @@
   "bridge_api_key": "REPLACE_WITH_LONG_RANDOM_SECRET_MATCHING_SCRIPT_PROPERTIES",
   "interval_hours": 2,
   "lookback_days": 7,
+  "telemetry_enabled": true,
+  "telemetry_cdp_port": 9222,
+  "local_server_port": 8788,
   "outlook_folders": [
     {
       "name": "Quan ly 1",
@@ -16,34 +19,9 @@
     }
   ],
   "node_keyword_rules": [
-    { "node_id": "khu-nghien", "keywords": ["loesche", "lm35", "53.3", "lm53", "máy nghiền", "blaine", "độ mịn", "pc40", "pcb40", "rung"] },
+    { "node_id": "khu-nghien", "keywords": ["loesche", "lm35", "lm35.3", "35.3", "máy nghiền", "blaine", "độ mịn", "pc40", "pcb40", "rung"] },
     { "node_id": "van-hanh-ccr", "keywords": ["ccr", "scada", "silo", "báo cáo ca", "chốt ca", "xhq", "nhiệt độ"] },
     { "node_id": "khu-vo-bao", "keywords": ["vô bao", "đóng bao", "cân", "lcr", "giao hàng", "cửa rút"] }
   ],
-  "z_drive_files": [
-    {
-      "id": "silo-withdraw",
-      "name": "Cửa rút silo xi măng",
-      "path": "Z:\\THAY_DUONG_DAN_THUC_TE\\Cửa rút silo xi măng.xlsx",
-      "stale_hours": 10
-    },
-    {
-      "id": "clinker-cement",
-      "name": "Báo cáo clinker - xi măng",
-      "path": "Z:\\THAY_DUONG_DAN_THUC_TE\\Báo cáo clinker - xi măng.xlsx",
-      "stale_hours": 10
-    },
-    {
-      "id": "quick-report",
-      "name": "Báo cáo nhanh",
-      "path": "Z:\\THAY_DUONG_DAN_THUC_TE\\Báo cáo nhanh.xlsx",
-      "stale_hours": 10
-    },
-    {
-      "id": "delivery-lcr",
-      "name": "Báo cáo tình hình giao hàng xi măng LCR",
-      "path": "Z:\\THAY_DUONG_DAN_THUC_TE\\Báo cáo tình hình giao hàng xi măng LCR.xlsx",
-      "stale_hours": 12
-    }
-  ]
+  "z_drive_files": []
 }

@@ -2,7 +2,7 @@
  * VICEM 3D Operational Hub — Central Reactive Store
  */
 
-import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js';
+import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_TELEMETRY, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js';
 
 function readJsonStorage(key, fallback) {
   try {
@@ -26,6 +26,7 @@ export const state = {
   nodes: [],
   tasks: [],
   zFiles: [...DEFAULT_Z_FILES],
+  telemetry: JSON.parse(JSON.stringify(DEFAULT_TELEMETRY)),
   kpiItems: [],
   aiSkills: readJsonStorage(STORAGE_KEYS.AI_SKILLS, null) || DEFAULT_AI_SKILLS.map((s) => ({ ...s })),
   chatSessions: readJsonStorage(STORAGE_KEYS.CHAT_SESSIONS, []),

@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { getTodayIso } from './config.js';
+import { LOCAL_BRIDGE_URL, getTodayIso } from './config.js';
 import { state } from './state.js';
 
 async function postAppsScript(payload) {
@@ -217,6 +217,46 @@ export async function apiConfirmShift3Draft({ to, cc, subject, body, confirmed, 
     confirmed,
     shiftDate
   });
+}
+
+/* ============================================================================
+ * LOCAL BRIDGE API (chỉ hoạt động khi mở trên máy trạm có chạy sync_bridge --serve)
+ * ============================================================================ */
+
+async function fetchLocalBridge(path, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${LOCAL_BRIDGE_URL}${path}`, {
+      ...options,
+      signal: controller.signal
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function localBridgeHealth() {
+  return fetchLocalBridge('/api/health', { method: 'GET' }, 3000);
+}
+
+export async function localBridgeRefreshTelemetry() {
+  return fetchLocalBridge('/api/refresh-telemetry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  }, 30000);
+}
+
+export async function localBridgeOpenPortal(portal = 'all') {
+  return fetchLocalBridge('/api/open-portal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ portal })
+  }, 8000);
 }
 
 /* ============================================================================

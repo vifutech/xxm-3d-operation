@@ -450,7 +450,7 @@ export function openShift3ConfirmModal(openBackdrop) {
     ``,
     `Báo cáo cuối ${shift.name} (${shift.range}) ngày ${dateVn}:`,
     `1. Khu Nghiền (Loesche LM35.3 — PC40 / PCB40): [CẦN BỔ SUNG]`,
-    `2. 4 file Excel ổ Z:: đã đối chiếu trạng thái trên hệ thống.`,
+    `2. 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng): đã đối chiếu.`,
     `3. Tồn đọng bàn giao ca sau: ${state.tasks.filter((t) => t.status !== 'done').length} mục đang mở trên Kanban.`,
     ``,
     `Trân trọng.`
@@ -526,7 +526,7 @@ export function initAssistantBindings({ notify, openBackdrop, closeModal, onOpen
         );
       } else if (kind === 'shift3_mail') {
         await sendPrompt(
-          `Soạn bản nháp email gửi báo cáo cuối ${shift.name} ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM35.3 — PC40/PCB40), trạng thái đối chiếu 4 file Excel ổ Z:, và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
+          `Soạn bản nháp email gửi báo cáo cuối ${shift.name} ngày ${formatDateVn()} gồm: tóm tắt Khu Nghiền (Loesche LM35.3 — PC40/PCB40), xác nhận 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng), và tồn đọng bàn giao (${openTasks} việc mở). Không tự bịa số liệu.`,
           'shift3_mail',
           notify
         );

@@ -1,48 +1,50 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-VICEM 3D Operational Hub — Local Sync Bridge (Outlook Desktop + ổ Z:)
-=====================================================================
-Chạy trên máy trạm Windows nội bộ công ty (có cài Outlook Desktop & map ổ Z:).
+XXM 3D OPERATION — Local Sync Bridge (Outlook Desktop + XHQ / NMBP / QLGH CDP)
+==============================================================================
+Chạy trên máy trạm Windows nội bộ công ty (có cài Outlook Desktop & Cốc Cốc CDP).
 
 Chức năng:
-1. Quét 2 thư mục Outlook của 2 anh quản lý (chạy ngay khi khởi động và định kỳ
-   mỗi vài giờ theo `interval_hours`), chống trùng bằng `EntryID` (cả local state
-   `.bridge_state.json` lẫn kiểm tra phía Apps Script), đẩy mail mới vào cột
-   [Cần thực hiện] (`todo`) trên Google Sheets.
-2. Đọc trạng thái 4 file Excel trên ổ Z: (chỉ đọc an toàn, không khóa file mạng):
-   - Cửa rút silo xi măng
-   - Báo cáo clinker - xi măng
-   - Báo cáo nhanh
-   - Báo cáo tình hình giao hàng xi măng LCR
-   rồi đẩy về backend Apps Script (`doPost`).
-
-LƯU Ý VỀ GOOGLE SHEETS:
-- Mọi công thức phía Google Sheets (trong Code.gs / CAU_HINH_KHU) dùng dấu chấm
-  phẩy `;` để ngăn cách đối số theo locale Việt Nam.
-  Ví dụ: =COUNTIFS(CONG_VIEC!$B$2:$B; A2; CONG_VIEC!$E$2:$E; "done")
+1. Quét 2 thư mục Outlook của 2 anh quản lý (chống trùng bằng EntryID),
+   đẩy mail mới vào cột [Chưa thực hiện] (`todo`) trên Google Sheets.
+2. Thu thập thông số sống (read-only) qua Cốc Cốc CDP (cổng 9222):
+   - XHQ (`BC_CA_PXXM`): Tồn cuối Clinker & Xi măng (PCB40, XCN, C150, Tổng).
+   - NMBP (`/DanhSach/index`): Xe chờ Tro bay, Xe chờ nhận Clinker (HT1 / Bán).
+   - QLGH (`bai-xuat-hang-3d`): Xe chờ nhận Xi măng (Bao / Xá / tấn / chờ TB).
+   và đẩy lên backend Apps Script (`action: bridge_sync_telemetry`).
+3. Chỉ quét file Excel ổ Z: nếu `z_drive_files` trong `bridge_config.json` không rỗng.
+4. Chế độ `--serve`: mở API cục bộ an toàn tại `http://127.0.0.1:8788` để giao diện
+   web gọi nút "Làm mới ngay" hoặc "Mở trang đăng nhập 1 lần" trên Cốc Cốc.
 
 Cách dùng:
-    Copy bridge_config.example.json -> bridge_config.json (KHÔNG commit file này).
     python scripts/sync_bridge.py --once
-    python scripts/sync_bridge.py --daemon
     python scripts/sync_bridge.py --once --dry-run
+    python scripts/sync_bridge.py --daemon
+    python scripts/sync_bridge.py --serve
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import http.server
 import json
 import os
+import re
+import socket
+import socketserver
+import struct
+import subprocess
 import sys
+import threading
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-import re
-import subprocess
-import urllib.request
 try:
     import requests
 except ImportError:
@@ -59,6 +61,20 @@ DEFAULT_CONFIG_PATH = SCRIPT_DIR / "bridge_config.json"
 DEFAULT_STATE_PATH = SCRIPT_DIR / ".bridge_state.json"
 MAX_SEEN_ENTRY_IDS = 5000
 
+PORTAL_URLS = {
+    "xhq": "https://xhq.vicemhatien.vn/indx/sv/#::HaTien1/B%25C3%25ACnh%25C2%25A0Ph%25C6%25B0%25E1%25BB%259Bc/S%25E1%25BA%25A3n%25C2%25A0Xu%25E1%25BA%25A5t/Nghi%25E1%25BB%2581n%25C2%25A0Xi/BC_CA_PXXM/~BC_CA_PXXM_Report",
+    "nmbp": "https://nmbp.vicemhatien.vn/DanhSach/index",
+    "qlgh": "https://qlgh.vicemhatien.com.vn/ords/r/ereport/ereport/bai-xuat-hang-3d",
+}
+
+ALLOWED_CORS_ORIGINS = {
+    "https://vifutech.github.io",
+    "http://127.0.0.1:8787",
+    "http://localhost:8787",
+}
+
+_sync_lock = threading.Lock()
+
 
 def log(msg: str) -> None:
     ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -68,7 +84,7 @@ def log(msg: str) -> None:
 def load_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
-    with path.open("r", encoding="utf-8") as fh:
+    with path.open("r", encoding="utf-8-sig") as fh:
         return json.load(fh)
 
 
@@ -79,6 +95,580 @@ def save_json(path: Path, data: Any) -> None:
         json.dump(data, fh, ensure_ascii=False, indent=2)
     tmp.replace(path)
 
+
+# ==============================================================================
+# 1. MINIMAL CDP CLIENT (STDLIB ONLY — KẾT NỐI CỐC CỐC DEBUG PORT 9222)
+# ==============================================================================
+
+class CDPClient:
+    def __init__(self, ws_url: str, timeout: int = 20):
+        if not ws_url.startswith("ws://"):
+            raise ValueError(f"URL WebSocket không hợp lệ: {ws_url}")
+        rest = ws_url[5:]
+        host_port, path = rest.split("/", 1)
+        path = "/" + path
+        if ":" in host_port:
+            host, port_s = host_port.split(":", 1)
+            port = int(port_s)
+        else:
+            host, port = host_port, 80
+
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("CDP WebSocket handshake failed")
+            buf += chunk
+        self._msg_id = 0
+
+    def _send_frame(self, text: str) -> None:
+        data = text.encode("utf-8")
+        header = bytearray([0x81])
+        length = len(data)
+        mask = os.urandom(4)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytearray(b ^ mask[i % 4] for i, b in enumerate(data))
+        self.sock.sendall(bytes(header) + bytes(masked))
+
+    def _recv_exact(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise RuntimeError("CDP WebSocket closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _recv_frame(self) -> str:
+        while True:
+            b1, b2 = self._recv_exact(2)
+            opcode = b1 & 0x0F
+            masked = (b2 & 0x80) != 0
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if masked else None
+            payload = self._recv_exact(length)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                raise RuntimeError("CDP WebSocket closed by remote")
+            if opcode in (0x1, 0x2):
+                return payload.decode("utf-8", errors="replace")
+
+    def call(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        self._msg_id += 1
+        mid = self._msg_id
+        self._send_frame(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(self._recv_frame())
+            if msg.get("id") == mid:
+                if "error" in msg:
+                    raise RuntimeError(msg["error"])
+                return msg.get("result", {})
+
+    def eval_js(self, expr: str) -> Any:
+        res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in res:
+            raise RuntimeError(res["exceptionDetails"])
+        return res.get("result", {}).get("value")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def get_cdp_tabs(port: int = 9222) -> List[Dict[str, Any]]:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=3) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return []
+
+
+def get_tab_ws(substr: str, port: int = 9222) -> Optional[str]:
+    low = substr.lower()
+    for t in get_cdp_tabs(port):
+        if t.get("type") == "page" and low in (t.get("url") or "").lower():
+            return t.get("webSocketDebuggerUrl")
+    return None
+
+
+def open_cdp_tab(url: str, port: int = 9222) -> bool:
+    encoded = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=-._~%")
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{encoded}", method="PUT")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/new?{encoded}", timeout=5) as r:
+                return 200 <= r.status < 300
+        except Exception:
+            return False
+
+
+# ==============================================================================
+# 2. THU THẬP THÔNG SỐ SỐNG: XHQ, NMBP, QLGH
+# ==============================================================================
+
+def _parse_vn_num(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s or s in ("-", "—", "–"):
+        return None
+    # Loại bỏ ký tự không phải số/dấu
+    s = re.sub(r"[^\d.,-]", "", s)
+    if not s or s == "-":
+        return None
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            # 1.234,56 -> 1234.56
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            # 48,041.488 -> 48041.488
+            s = s.replace(",", "")
+    elif "," in s:
+        parts = s.split(",")
+        if len(parts[-1]) == 3 and all(p.isdigit() for p in parts):
+            s = "".join(parts)
+        else:
+            s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def collect_xhq_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+    """Đọc Tồn cuối Clinker & Xi măng từ XHQ BC_CA_PXXM."""
+    portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["xhq"]}
+    inv: Dict[str, Any] = {
+        "clinkerTonCuoi": None,
+        "xmPcb40TonCuoi": None,
+        "xmXcnTonCuoi": None,
+        "xmC150TonCuoi": None,
+        "xmTongTonCuoi": None,
+    }
+    report_date = ""
+
+    ws = get_tab_ws("xhq.vicemhatien.vn", port)
+    if not ws:
+        portal_info["status"] = "tab_closed"
+        portal_info["note"] = "Chưa mở tab XHQ trên Cốc Cốc"
+        return portal_info, inv, report_date
+
+    today_dmy = dt.datetime.now().strftime("%d/%m/%Y")
+    js = r"""(async (todayDmy) => {
+      const href = location.href || '';
+      const hasPwd = !!document.querySelector('input[type="password"]');
+      if (hasPwd || /login|signin/i.test(href)) {
+        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại XHQ' });
+      }
+
+      function parseDoc(doc) {
+        const res = { reportDate: '', clinkerTonCuoi: null, xmPcb40TonCuoi: null, xmXcnTonCuoi: null, xmC150TonCuoi: null, xmTongTonCuoi: null };
+        const fullTxt = (doc.body && doc.body.innerText) || '';
+        const dm = fullTxt.match(/Ng[aà]y:\s*(\d{2}\/\d{2}\/\d{4})/i);
+        if (dm) res.reportDate = dm[1];
+
+        const parseNum = (s) => {
+          if (!s) return null;
+          let t = String(s).trim().replace(/[^\d.,-]/g, '');
+          if (!t || t === '-') return null;
+          if (t.includes(',') && t.includes('.')) {
+            t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+          } else if (t.includes(',')) {
+            const p = t.split(',');
+            t = (p[p.length - 1].length === 3) ? p.join('') : t.replace(',', '.');
+          }
+          const n = parseFloat(t);
+          return Number.isFinite(n) ? n : null;
+        };
+
+        const rows = Array.from(doc.querySelectorAll('table tr'));
+
+        // 1. Clinker Tồn cuối: tìm dòng có Tồn đầu (số > 500) và Tồn cuối ở cuối dòng trong khối I NHẬP - XUẤT CLINKER
+        let inClinker = false;
+        for (const r of rows) {
+          const cells = Array.from(r.children).map(c => (c.innerText || '').trim().replace(/\s+/g, ' '));
+          const joined = cells.join(' ');
+          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i.test(joined) && cells.length <= 4) { inClinker = true; continue; }
+          if (/NH[ẬA]P\s*-\s*XU[ẤA]T\s*XI\s*M[ĂA]NG/i.test(joined) && cells.length <= 4) { inClinker = false; }
+          if (inClinker && cells.length >= 6 && cells.length <= 16) {
+            if (/^T[ổo]ng/i.test(cells[0]) || /^T[ổo]ng/i.test(cells[1] || '')) continue;
+            const firstNum = parseNum(cells[0]);
+            const lastNum = parseNum(cells[cells.length - 1]);
+            // Dòng giữa (Ca 2) chứa Tồn đầu (cột đầu rowspan) và Tồn cuối (cột cuối rowspan)
+            if (firstNum !== null && firstNum > 500 && lastNum !== null && lastNum > 500) {
+              res.clinkerTonCuoi = lastNum;
+            }
+          }
+        }
+
+        // Fallback regex cho Clinker nếu HTML4.0 gộp bảng khác
+        if (res.clinkerTonCuoi === null) {
+          const m = fullTxt.match(/4\d,\d{3}\.\d{3}|[1-9]\d{1,2},\d{3}\.\d{3}/g);
+          const idxClk = fullTxt.search(/NH[ẬA]P\s*-\s*XU[ẤA]T\s*CLINKER/i);
+          const idxXm = fullTxt.search(/NH[ẬA]P\s*-\s*XU[ẤA]T\s*XI\s*M[ĂA]NG/i);
+          if (idxClk >= 0) {
+            const slice = fullTxt.slice(idxClk, idxXm > idxClk ? idxXm : idxClk + 2000);
+            const nums = (slice.match(/\d{1,3}(?:,\d{3})+\.\d{1,3}/g) || []).map(parseNum).filter(n => n !== null && n > 1000);
+            if (nums.length >= 2) res.clinkerTonCuoi = nums[nums.length - 1];
+          }
+        }
+
+        // 2. Bảng Tồn xi măng (tấn) -> PCB40, XCN, C150, Tổng tồn cuối
+        let inStock = false;
+        for (const r of rows) {
+          const cells = Array.from(r.children).map(c => (c.innerText || '').trim().replace(/\s+/g, ' '));
+          if (cells.length > 8) continue;
+          const joined = cells.join(' ');
+          if (/T[ồo]n\s*xi\s*m[ăa]ng\s*\(t[ấa]n\)/i.test(joined)) { inStock = true; continue; }
+          if (inStock) {
+            if (/^Nh[ậa]p\b/i.test(cells[0]) && cells.length >= 5) {
+              const tot = parseNum(cells[cells.length - 1]);
+              if (tot !== null && tot > 100) res.xmTongTonCuoi = tot;
+            }
+            if (/^T[ồo]n\s*cu[ốo]i\b/i.test(cells[0]) && cells.length >= 4) {
+              res.xmPcb40TonCuoi = parseNum(cells[1]);
+              res.xmXcnTonCuoi = parseNum(cells[2]);
+              res.xmC150TonCuoi = parseNum(cells[3]);
+              inStock = false;
+            }
+          }
+        }
+
+        if (res.xmTongTonCuoi === null) {
+          const parts = [res.xmPcb40TonCuoi, res.xmXcnTonCuoi, res.xmC150TonCuoi].filter(v => v !== null);
+          if (parts.length) res.xmTongTonCuoi = Math.round(parts.reduce((a, b) => a + b, 0) * 1000) / 1000;
+        }
+        return res;
+      }
+
+      // Thử fetch cùng origin báo cáo hôm nay trước
+      try {
+        const url = '/ReportServer?%2fNH%C3%80+M%C3%81Y+B%C3%8CNH+PH%C6%AF%E1%BB%9AC%2fB%C3%A1o+c%C3%A1o+s%E1%BA%A3n+xu%E1%BA%A5t+c%C3%A1c+ph%C3%A2n+x%C6%B0%E1%BB%9Fng%2fBC_CA_PXXM&rs:Command=Render&rs:Format=HTML4.0&Date=' + encodeURIComponent(todayDmy);
+        const resp = await fetch(url, { credentials: 'include' });
+        if (resp.ok) {
+          const html = await resp.text();
+          if (html && html.includes('NHẬP - XUẤT') && !/type=["']password["']/i.test(html)) {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const parsed = parseDoc(doc);
+            if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
+              return JSON.stringify({ status: 'ok', method: 'fetch_html4', data: parsed });
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Fallback: đọc trực tiếp từ iframe ReportViewer đang mở
+      const ifr = document.querySelector('iframe');
+      if (ifr && ifr.contentDocument) {
+        const parsed = parseDoc(ifr.contentDocument);
+        if (parsed.clinkerTonCuoi !== null || parsed.xmPcb40TonCuoi !== null) {
+          return JSON.stringify({ status: 'ok', method: 'iframe_dom', data: parsed });
+        }
+        return JSON.stringify({ status: 'parse_error', note: 'Không đọc được bảng Tồn cuối từ iframe XHQ' });
+      }
+      return JSON.stringify({ status: 'wrong_page', note: 'Mở trang BC_CA_PXXM trên tab XHQ' });
+    })(""" + json.dumps(today_dmy) + ")"
+
+    c = None
+    try:
+        c = CDPClient(ws, timeout=25)
+        raw = c.eval_js(js)
+        res = json.loads(raw) if raw else {}
+        status = res.get("status", "error")
+        portal_info["status"] = status
+        portal_info["note"] = res.get("note", "")
+        if status == "ok" and isinstance(res.get("data"), dict):
+            d = res["data"]
+            report_date = str(d.get("reportDate") or today_dmy)
+            for k in inv:
+                if d.get(k) is not None:
+                    inv[k] = round(float(d[k]), 3)
+            portal_info["note"] = f"Ngày {report_date} ({res.get('method', '')})"
+    except Exception as exc:
+        portal_info["status"] = "error"
+        portal_info["note"] = str(exc)[:180]
+    finally:
+        if c:
+            c.close()
+
+    return portal_info, inv, report_date
+
+
+def collect_nmbp_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Đọc xe chờ Tro bay & xe chờ nhận Clinker từ NMBP /DanhSach/index (Vue list_xt)."""
+    portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["nmbp"]}
+    q: Dict[str, Any] = {
+        "xeChoTroBay": None,
+        "troBayDetail": "",
+        "xeChoClinker": None,
+        "clinkerHt1": None,
+        "clinkerBan": None,
+        "clinkerDetail": "",
+    }
+
+    ws = get_tab_ws("nmbp.vicemhatien.vn", port)
+    if not ws:
+        portal_info["status"] = "tab_closed"
+        portal_info["note"] = "Chưa mở tab NMBP trên Cốc Cốc"
+        return portal_info, q
+
+    js = r"""(async () => {
+      const href = location.href || '';
+      if (/login|account/i.test(href) || document.querySelector('input[type="password"]')) {
+        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại NMBP' });
+      }
+      if (!window.list_xt || !list_xt.$data || !Array.isArray(list_xt.$data.data)) {
+        return JSON.stringify({ status: 'wrong_page', note: 'Cần mở /DanhSach/index trên NMBP' });
+      }
+      try {
+        if (typeof list_xt.loadSignalR === 'function') list_xt.loadSignalR();
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 900));
+
+      const rows = (list_xt.$data.data || []).filter(r => r && r.deleted !== true && r.actived !== false);
+      const parseVeh = (s) => {
+        const m = String(s || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+        if (!m) return [0, 0];
+        return [parseInt(m[1], 10), parseInt(m[2], 10)];
+      };
+
+      let clkHt1 = 0, clkBan = 0, clkHt1Reg = 0, clkHt1Call = 0, clkBanReg = 0, clkBanCall = 0;
+      let tbWait = 0, tbCall = 0, tbReg = 0, tbVendors = 0;
+
+      for (const r of rows) {
+        const item = String(r.itemName || '').toUpperCase();
+        const [called, reg] = parseVeh(r.numberVehicle);
+        const wait = Math.max(0, reg - called);
+        if (item.includes('CLINKER')) {
+          const cust = String(r.customerNames || '').toUpperCase();
+          const codes = Array.isArray(r.customerCodes) ? r.customerCodes : [];
+          const isHt1 = cust.includes('VICEM HÀ TIÊN') || codes.includes('0301446422');
+          if (isHt1) { clkHt1 += wait; clkHt1Call += called; clkHt1Reg += reg; }
+          else { clkBan += wait; clkBanCall += called; clkBanReg += reg; }
+        } else if (item.includes('TRO BAY')) {
+          tbVendors++;
+          tbWait += wait;
+          tbCall += called;
+          tbReg += reg;
+        }
+      }
+
+      return JSON.stringify({
+        status: 'ok',
+        totalRows: rows.length,
+        clkHt1, clkBan, clkHt1Call, clkHt1Reg, clkBanCall, clkBanReg,
+        tbWait, tbCall, tbReg, tbVendors
+      });
+    })()"""
+
+    c = None
+    try:
+        c = CDPClient(ws, timeout=20)
+        raw = c.eval_js(js)
+        res = json.loads(raw) if raw else {}
+        status = res.get("status", "error")
+        portal_info["status"] = status
+        portal_info["note"] = res.get("note", "")
+        if status == "ok":
+            ht1 = int(res.get("clkHt1", 0))
+            ban = int(res.get("clkBan", 0))
+            tb_w = int(res.get("tbWait", 0))
+            tb_c = int(res.get("tbCall", 0))
+            tb_r = int(res.get("tbReg", 0))
+            q["xeChoClinker"] = ht1 + ban
+            q["clinkerHt1"] = ht1
+            q["clinkerBan"] = ban
+            q["clinkerDetail"] = f"HT1: {ht1} • Bán: {ban}"
+            q["xeChoTroBay"] = tb_w
+            q["troBayDetail"] = f"Đã gọi {tb_c}/{tb_r} • {int(res.get('tbVendors', 0))} NCC"
+            portal_info["note"] = f"Đọc {res.get('totalRows', 0)} dòng xếp tài"
+    except Exception as exc:
+        portal_info["status"] = "error"
+        portal_info["note"] = str(exc)[:180]
+    finally:
+        if c:
+            c.close()
+
+    return portal_info, q
+
+
+def collect_qlgh_telemetry(port: int = 9222) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Đọc xe chờ nhận Xi măng từ QLGH (Bãi xuất hàng 3D)."""
+    portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["qlgh"]}
+    q: Dict[str, Any] = {
+        "xeChoXiMang": None,
+        "xiMangDetail": "",
+        "xiMangTongNhaMay": None,
+        "xiMangDangNhan": None,
+        "xiMangChoCanRa": None,
+        "xiMangCho180p": None,
+        "xiMangChoTB": "",
+    }
+
+    ws = get_tab_ws("qlgh.vicemhatien.com.vn", port)
+    if not ws:
+        portal_info["status"] = "tab_closed"
+        portal_info["note"] = "Chưa mở tab QLGH trên Cốc Cốc"
+        return portal_info, q
+
+    js = r"""(async () => {
+      const href = location.href || '';
+      if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
+        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
+      }
+      const txt0 = document.body.innerText || '';
+      if (!/Bãi chờ nhận hàng/i.test(txt0)) {
+        return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
+      }
+
+      // Bấm nút Tải lại nếu có để lấy số mới nhất
+      const btn = Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
+      if (btn) {
+        try { btn.click(); } catch (e) {}
+        await new Promise(r => setTimeout(r, 1500));
+      }
+
+      const txt = document.body.innerText || '';
+      const lines = txt.split('\n').map(l => l.trim()).filter(Boolean);
+
+      const getAfter = (labelRe) => {
+        const idx = lines.findIndex(l => labelRe.test(l));
+        return idx >= 0 ? lines.slice(idx + 1, idx + 5) : [];
+      };
+
+      const waitBlk = getAfter(/^Bãi chờ nhận hàng$/i);
+      const waitInfo = waitBlk[0] || '';
+      const waitNum = waitBlk.find(l => /^\d+$/.test(l));
+      const waitTons = waitBlk.find(l => /t$/i.test(l)) || '';
+
+      const loadBlk = getAfter(/^Đang nhận tại máng$/i);
+      const loadNum = loadBlk.find(l => /^\d+$/.test(l));
+
+      const outBlk = getAfter(/^Bãi chờ cân ra$/i);
+      const outNum = outBlk.find(l => /^\d+$/.test(l));
+
+      const totBlk = getAfter(/^Tổng trong nhà máy$/i);
+      const totNum = totBlk.find(l => /^\d+$/.test(l));
+
+      const c180Blk = getAfter(/^Chờ từ 180 phút$/i);
+      const c180Num = c180Blk.find(l => /^\d+$/.test(l));
+
+      const tbBlk = getAfter(/^Thời gian chờ TB$/i);
+      const tbText = tbBlk[0] || '';
+
+      const stamp = lines.find(l => /Tải lúc/i.test(l)) || '';
+
+      const mBao = waitInfo.match(/Bao\s+(\d+)/i);
+      const mXa = waitInfo.match(/Xá\s+(\d+)/i);
+
+      return JSON.stringify({
+        status: 'ok',
+        waiting: waitNum !== undefined ? parseInt(waitNum, 10) : null,
+        waitTons,
+        bao: mBao ? parseInt(mBao[1], 10) : null,
+        xa: mXa ? parseInt(mXa[1], 10) : null,
+        loading: loadNum !== undefined ? parseInt(loadNum, 10) : null,
+        waitOut: outNum !== undefined ? parseInt(outNum, 10) : null,
+        totalPlant: totNum !== undefined ? parseInt(totNum, 10) : null,
+        wait180: c180Num !== undefined ? parseInt(c180Num, 10) : null,
+        avgWait: tbText,
+        stamp
+      });
+    })()"""
+
+    c = None
+    try:
+        c = CDPClient(ws, timeout=20)
+        raw = c.eval_js(js)
+        res = json.loads(raw) if raw else {}
+        status = res.get("status", "error")
+        portal_info["status"] = status
+        portal_info["note"] = res.get("note", "")
+        if status == "ok":
+            q["xeChoXiMang"] = res.get("waiting")
+            q["xiMangTongNhaMay"] = res.get("totalPlant")
+            q["xiMangDangNhan"] = res.get("loading")
+            q["xiMangChoCanRa"] = res.get("waitOut")
+            q["xiMangCho180p"] = res.get("wait180")
+            q["xiMangChoTB"] = str(res.get("avgWait") or "")
+            parts = []
+            if res.get("bao") is not None:
+                parts.append(f"Bao {res['bao']}")
+            if res.get("xa") is not None:
+                parts.append(f"Xá {res['xa']}")
+            if res.get("waitTons"):
+                parts.append(str(res["waitTons"]))
+            q["xiMangDetail"] = " • ".join(parts)
+            portal_info["note"] = str(res.get("stamp") or "Đã đọc bãi xuất hàng 3D")
+    except Exception as exc:
+        portal_info["status"] = "error"
+        portal_info["note"] = str(exc)[:180]
+    finally:
+        if c:
+            c.close()
+
+    return portal_info, q
+
+
+def collect_all_telemetry(config: Dict[str, Any]) -> Dict[str, Any]:
+    port = int(config.get("telemetry_cdp_port", 9222))
+    xhq_info, inv, report_date = collect_xhq_telemetry(port)
+    nmbp_info, q_nmbp = collect_nmbp_telemetry(port)
+    qlgh_info, q_qlgh = collect_qlgh_telemetry(port)
+
+    queues = {**q_nmbp, **q_qlgh}
+    synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
+    log(
+        f"Telemetry CDP({port}): XHQ={xhq_info['status']} "
+        f"(CLK={inv['clinkerTonCuoi']}, PCB40={inv['xmPcb40TonCuoi']}, XCN={inv['xmXcnTonCuoi']}, C150={inv['xmC150TonCuoi']}) | "
+        f"NMBP={nmbp_info['status']} (TB={queues['xeChoTroBay']}, CLK={queues['xeChoClinker']}) | "
+        f"QLGH={qlgh_info['status']} (XM={queues['xeChoXiMang']})"
+    )
+    return {
+        "reportDate": report_date,
+        "syncedAt": synced_at,
+        "portals": {
+            "xhq": xhq_info,
+            "nmbp": nmbp_info,
+            "qlgh": qlgh_info,
+        },
+        "inventory": inv,
+        "queues": queues,
+    }
+
+
+# ==============================================================================
+# 3. OUTLOOK DESKTOP & Ổ Z: (TÙY CHỌN)
+# ==============================================================================
 
 def infer_node_id(
     subject: str,
@@ -96,15 +686,12 @@ def infer_node_id(
 
 
 def resolve_outlook_folder(namespace: Any, folder_path: List[str]) -> Optional[Any]:
-    """Dò thư mục Outlook theo đường dẫn cấp bậc (vd: ['Inbox', 'TenThuMuc'])."""
     if not folder_path:
         return None
-
-    # Khởi điểm từ Inbox (6) nếu phần tử đầu là Inbox/Hộp thư đến
     head = folder_path[0].strip().lower()
     if head in ("inbox", "hộp thư đến"):
         try:
-            current = namespace.GetDefaultFolder(6)  # olFolderInbox
+            current = namespace.GetDefaultFolder(6)
             segments = folder_path[1:]
         except Exception:
             return None
@@ -117,7 +704,6 @@ def resolve_outlook_folder(namespace: Any, folder_path: List[str]) -> Optional[A
                 segments = folder_path[1:]
                 break
         if current is None:
-            # Fallback: tìm trực tiếp dưới Inbox
             try:
                 inbox = namespace.GetDefaultFolder(6)
                 for sub in inbox.Folders:
@@ -127,10 +713,8 @@ def resolve_outlook_folder(namespace: Any, folder_path: List[str]) -> Optional[A
                         break
             except Exception:
                 return None
-
     if current is None:
         return None
-
     for seg in segments:
         target = seg.strip().lower()
         matched = None
@@ -144,7 +728,6 @@ def resolve_outlook_folder(namespace: Any, folder_path: List[str]) -> Optional[A
         if matched is None:
             return None
         current = matched
-
     return current
 
 
@@ -154,11 +737,9 @@ def clean_mail_subject(subject: str) -> str:
 
 
 def summarize_mail_body(body: str, max_len: int = 240) -> str:
-    """Loại bỏ chữ ký, lời chào, tiêu đề chuyển tiếp và gom thành 1–2 câu ngắn gọn."""
     if not body:
         return ""
     text = body.replace("\r\n", "\n").replace("\r", "\n")
-    # Cắt bỏ đoạn header chuyển tiếp / reply phía dưới nếu phía trên đã có lời dặn chính
     split_markers = (
         "bắt đầu thư được chuyển tiếp",
         "from:",
@@ -180,8 +761,7 @@ def summarize_mail_body(body: str, max_len: int = 240) -> str:
         if ln.startswith("---") or ln.startswith("___"):
             break
         lines.append(ln)
-    summary = " ".join(lines)
-    summary = re.sub(r"\s+", " ", summary).strip()
+    summary = re.sub(r"\s+", " ", " ".join(lines)).strip()
     if not summary:
         summary = re.sub(r"\s+", " ", text).strip()
     return summary[:max_len] + ("..." if len(summary) > max_len else "")
@@ -191,7 +771,6 @@ def scan_outlook_via_powershell(
     config: Dict[str, Any],
     seen_ids: Set[str],
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Fallback quét Outlook Desktop bằng PowerShell COM (không cần cài pywin32)."""
     folders_cfg = config.get("outlook_folders", [])
     rules = config.get("node_keyword_rules", [])
     lookback_days = int(config.get("lookback_days", 7))
@@ -261,7 +840,7 @@ $res | ConvertTo-Json -Compress -Depth 3
                     continue
                 snippet = summarize_mail_body(str(it.get("body", "")))
                 node_id = infer_node_id(subj, snippet, default_node, rules)
-                priority = "high" if any(k in subj.lower() for k in ("khẩn", "gấp", "sự cố", "dừng máy", "mất an toàn", "2027")) else "medium"
+                priority = "high" if any(k in subj.lower() for k in ("khẩn", "gấp", "sự cố", "dừng máy", "mất an toàn")) else "medium"
                 collected.append({
                     "entryId": eid,
                     "subject": subj,
@@ -285,8 +864,9 @@ def scan_outlook_folders(
     config: Dict[str, Any],
     seen_ids: Set[str],
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Quét 2 thư mục Outlook Desktop của 2 anh quản lý qua COM (tự fallback PowerShell nếu thiếu pywin32)."""
     folders_cfg = config.get("outlook_folders", [])
+    if not folders_cfg:
+        return [], []
     rules = config.get("node_keyword_rules", [])
     lookback_days = int(config.get("lookback_days", 7))
     cutoff = dt.datetime.now() - dt.timedelta(days=lookback_days)
@@ -311,82 +891,59 @@ def scan_outlook_folders(
         label = fcfg.get("name", "Quan ly")
         fpath = fcfg.get("folder_path", [])
         default_node = fcfg.get("default_node_id", "ban-quan-doc")
-
         folder = resolve_outlook_folder(namespace, fpath)
         if folder is None:
-            log(f"Không tìm thấy thư mục Outlook '{label}' ({' / '.join(fpath)}).")
             continue
-
-        log(f"Đang quét thư mục Outlook '{label}' ({folder.Name})...")
         try:
             items = folder.Items
             items.Sort("[ReceivedTime]", True)
-        except Exception as exc:
-            log(f"Lỗi đọc danh sách mail trong '{label}': {exc}")
+        except Exception:
             continue
-
         count = 0
         for item in items:
             if count >= 60:
                 break
             count += 1
             try:
-                # Chỉ lấy MailItem (Class == 43)
                 if getattr(item, "Class", None) != 43:
                     continue
                 recv_raw = getattr(item, "ReceivedTime", None)
                 if recv_raw is not None:
-                    recv_dt = dt.datetime(
-                        recv_raw.year,
-                        recv_raw.month,
-                        recv_raw.day,
-                        recv_raw.hour,
-                        recv_raw.minute,
-                        recv_raw.second,
-                    )
+                    recv_dt = dt.datetime(recv_raw.year, recv_raw.month, recv_raw.day, recv_raw.hour, recv_raw.minute, recv_raw.second)
                     if recv_dt < cutoff:
                         break
                     recv_iso = recv_dt.isoformat()
                 else:
                     recv_iso = dt.datetime.now().isoformat()
-
                 entry_id = str(getattr(item, "EntryID", "")).strip()
                 if not entry_id or entry_id in seen_ids:
                     continue
-
-                subject = str(getattr(item, "Subject", "")).strip()
+                subject = clean_mail_subject(str(getattr(item, "Subject", "")).strip())
                 if not subject:
                     continue
                 sender = str(getattr(item, "SenderName", "")).strip()
-                body = str(getattr(item, "Body", "") or "")
-                snippet = " ".join(body.split())[:600]
-
+                snippet = summarize_mail_body(str(getattr(item, "Body", "") or ""))
                 node_id = infer_node_id(subject, snippet, default_node, rules)
                 priority = "high" if any(k in subject.lower() for k in ("khẩn", "gấp", "urgent", "sự cố", "dừng máy")) else "medium"
-
-                collected.append(
-                    {
-                        "entryId": entry_id,
-                        "subject": subject,
-                        "sender": sender,
-                        "snippet": snippet,
-                        "receivedAt": recv_iso,
-                        "folderName": label,
-                        "nodeId": node_id,
-                        "priority": priority,
-                        "dueDate": "",
-                    }
-                )
+                collected.append({
+                    "entryId": entry_id,
+                    "subject": subject,
+                    "sender": sender,
+                    "snippet": snippet,
+                    "receivedAt": recv_iso,
+                    "folderName": label,
+                    "nodeId": node_id,
+                    "priority": priority,
+                    "dueDate": "",
+                })
                 new_entry_ids.append(entry_id)
-            except Exception as exc:
-                log(f"Bỏ qua 1 mail lỗi đọc trong '{label}': {exc}")
-
+            except Exception:
+                pass
     log(f"Phát hiện {len(collected)} mail mới chưa đồng bộ từ Outlook.")
     return collected, new_entry_ids
 
 
 def safe_xlsx_summary(path: Path) -> str:
-    """Đọc tóm tắt nhẹ tên sheet & số dòng (chế độ read_only, không khóa file mạng)."""
     if path.suffix.lower() != ".xlsx" or openpyxl is None:
         return "Đã kiểm tra metadata file."
     wb = None
@@ -395,7 +952,7 @@ def safe_xlsx_summary(path: Path) -> str:
         names = wb.sheetnames[:3]
         return f"Sheets: {', '.join(names)}" if names else "File xlsx hợp lệ."
     except PermissionError:
-        return "File đang được mở bởi người dùng khác (chỉ lấy metadata)."
+        return "File đang mở (chỉ lấy metadata)."
     except Exception as exc:
         return f"Chỉ lấy metadata ({type(exc).__name__})."
     finally:
@@ -407,174 +964,230 @@ def safe_xlsx_summary(path: Path) -> str:
 
 
 def scan_z_drive_files(config: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Kiểm tra trạng thái 4 file Excel báo cáo trên ổ mạng Z:."""
+    cfgs = config.get("z_drive_files") or []
+    if not cfgs:
+        return []
     now = dt.datetime.now()
     results: List[Dict[str, Any]] = []
-
-    for fcfg in config.get("z_drive_files", []):
+    for fcfg in cfgs:
         fid = str(fcfg.get("id", "")).strip()
         name = str(fcfg.get("name", fid)).strip()
         raw_path = str(fcfg.get("path", "")).strip()
         stale_hours = float(fcfg.get("stale_hours", 10))
         path = Path(raw_path)
-
         if not raw_path or not path.exists():
-            results.append(
-                {
-                    "id": fid,
-                    "name": name,
-                    "path": raw_path,
-                    "exists": False,
-                    "status": "missing",
-                    "modifiedAt": "",
-                    "sizeKb": 0,
-                    "staleHours": stale_hours,
-                    "summaryNote": "Không tìm thấy file (kiểm tra kết nối ổ Z: hoặc đường dẫn).",
-                }
-            )
+            results.append({"id": fid, "name": name, "path": raw_path, "exists": False, "status": "missing", "modifiedAt": "", "sizeKb": 0, "staleHours": stale_hours, "summaryNote": "Không tìm thấy file."})
             continue
-
         try:
             stat = path.stat()
             mod_dt = dt.datetime.fromtimestamp(stat.st_mtime)
             age_hours = (now - mod_dt).total_seconds() / 3600.0
-            size_kb = round(stat.st_size / 1024.0, 1)
-            status = "fresh" if age_hours <= stale_hours else "stale"
-            note = f"Cập nhật cách đây {age_hours:.1f}h • {safe_xlsx_summary(path)}"
-
-            results.append(
-                {
-                    "id": fid,
-                    "name": name,
-                    "path": raw_path,
-                    "exists": True,
-                    "status": status,
-                    "modifiedAt": mod_dt.isoformat(),
-                    "sizeKb": size_kb,
-                    "staleHours": stale_hours,
-                    "summaryNote": note,
-                }
-            )
+            results.append({
+                "id": fid, "name": name, "path": raw_path, "exists": True,
+                "status": "fresh" if age_hours <= stale_hours else "stale",
+                "modifiedAt": mod_dt.isoformat(),
+                "sizeKb": round(stat.st_size / 1024.0, 1),
+                "staleHours": stale_hours,
+                "summaryNote": f"Cập nhật cách đây {age_hours:.1f}h • {safe_xlsx_summary(path)}",
+            })
         except Exception as exc:
-            results.append(
-                {
-                    "id": fid,
-                    "name": name,
-                    "path": raw_path,
-                    "exists": False,
-                    "status": "error",
-                    "modifiedAt": "",
-                    "sizeKb": 0,
-                    "staleHours": stale_hours,
-                    "summaryNote": f"Lỗi truy cập file: {exc}",
-                }
-            )
-
-    log(f"Đã quét {len(results)} file Excel trên ổ Z:.")
+            results.append({"id": fid, "name": name, "path": raw_path, "exists": False, "status": "error", "modifiedAt": "", "sizeKb": 0, "staleHours": stale_hours, "summaryNote": f"Lỗi: {exc}"})
     return results
 
 
+# ==============================================================================
+# 4. ĐẨY DỮ LIỆU LÊN APPS SCRIPT & CHẠY CHU KỲ
+# ==============================================================================
+
 def post_to_apps_script(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Gửi POST bằng text/plain;charset=utf-8 khớp với backend Google Apps Script."""
     body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if requests is not None:
-        resp = requests.post(
-            url,
-            data=body_bytes,
-            headers={"Content-Type": "text/plain;charset=utf-8"},
-            timeout=45,
-            allow_redirects=True,
-        )
+        resp = requests.post(url, data=body_bytes, headers={"Content-Type": "text/plain;charset=utf-8"}, timeout=45, allow_redirects=True)
         resp.raise_for_status()
         return resp.json()
-
-    req = urllib.request.Request(
-        url,
-        data=body_bytes,
-        headers={"Content-Type": "text/plain;charset=utf-8"},
-        method="POST",
-    )
+    req = urllib.request.Request(url, data=body_bytes, headers={"Content-Type": "text/plain;charset=utf-8"}, method="POST")
     with urllib.request.urlopen(req, timeout=45) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = False) -> None:
-    url = str(config.get("apps_script_url", "")).strip()
-    bridge_key = str(config.get("bridge_api_key", "")).strip()
+def run_sync_cycle(config: Dict[str, Any], state_path: Path, dry_run: bool = False, skip_outlook: bool = False) -> Dict[str, Any]:
+    with _sync_lock:
+        url = str(config.get("apps_script_url", "")).strip()
+        bridge_key = str(config.get("bridge_api_key", "")).strip()
+        state = load_json(state_path, {"seen_entry_ids": []})
+        seen_list: List[str] = list(state.get("seen_entry_ids", []))
+        seen_set: Set[str] = set(seen_list)
 
-    state = load_json(state_path, {"seen_entry_ids": []})
-    seen_list: List[str] = list(state.get("seen_entry_ids", []))
-    seen_set: Set[str] = set(seen_list)
+        new_mails: List[Dict[str, Any]] = []
+        new_ids: List[str] = []
+        if not skip_outlook:
+            new_mails, new_ids = scan_outlook_folders(config, seen_set)
 
-    # 1. Quét Outlook Desktop
-    new_mails, new_ids = scan_outlook_folders(config, seen_set)
+        z_files = scan_z_drive_files(config) if not skip_outlook else []
 
-    # 2. Quét 4 file Excel ổ Z:
-    z_files = scan_z_drive_files(config)
+        telemetry: Optional[Dict[str, Any]] = None
+        if config.get("telemetry_enabled", True):
+            telemetry = collect_all_telemetry(config)
 
-    if dry_run:
-        log("[DRY-RUN] Không gửi dữ liệu lên Apps Script.")
-        print(json.dumps({"outlook_new_count": len(new_mails), "z_files": z_files}, ensure_ascii=False, indent=2))
-        return
+        if dry_run:
+            log("[DRY-RUN] Không gửi dữ liệu lên Apps Script.")
+            out = {"outlook_new_count": len(new_mails), "z_files": z_files, "telemetry": telemetry}
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return out
 
-    if not url or "YOUR_DEPLOYMENT_ID" in url or not bridge_key or "REPLACE_WITH" in bridge_key:
-        log("Chưa cấu hình apps_script_url hoặc bridge_api_key thật trong bridge_config.json. Dừng gửi.")
-        return
+        if not url or "YOUR_DEPLOYMENT_ID" in url or not bridge_key or "REPLACE_WITH" in bridge_key:
+            log("Chưa cấu hình apps_script_url hoặc bridge_api_key thật trong bridge_config.json.")
+            return {"ok": False, "error": "missing_config", "telemetry": telemetry}
 
-    # Đẩy mail mới (nếu có)
-    if new_mails:
-        res_mail = post_to_apps_script(
-            url,
-            {
-                "action": "bridge_sync_outlook",
-                "bridgeKey": bridge_key,
-                "items": new_mails,
-            },
-        )
-        log(f"Đồng bộ Outlook -> Apps Script: {res_mail}")
-        if res_mail.get("ok"):
-            seen_list.extend(new_ids)
-            # Giữ giới hạn kích thước file state
-            seen_list = list(dict.fromkeys(seen_list))[-MAX_SEEN_ENTRY_IDS:]
-            state["seen_entry_ids"] = seen_list
-            state["last_outlook_sync"] = dt.datetime.now().isoformat()
+        if new_mails:
+            res_mail = post_to_apps_script(url, {"action": "bridge_sync_outlook", "bridgeKey": bridge_key, "items": new_mails})
+            log(f"Đồng bộ Outlook -> Apps Script: {res_mail}")
+            if res_mail.get("ok"):
+                seen_list.extend(new_ids)
+                state["seen_entry_ids"] = list(dict.fromkeys(seen_list))[-MAX_SEEN_ENTRY_IDS:]
+                state["last_outlook_sync"] = dt.datetime.now().isoformat()
 
-    # Đẩy trạng thái 4 file ổ Z:
-    if z_files:
-        res_z = post_to_apps_script(
-            url,
-            {
-                "action": "bridge_sync_zfiles",
-                "bridgeKey": bridge_key,
-                "files": z_files,
-            },
-        )
-        log(f"Đồng bộ ổ Z: -> Apps Script: {res_z}")
-        if res_z.get("ok"):
-            state["last_zdrive_sync"] = dt.datetime.now().isoformat()
+        if z_files:
+            res_z = post_to_apps_script(url, {"action": "bridge_sync_zfiles", "bridgeKey": bridge_key, "files": z_files})
+            log(f"Đồng bộ ổ Z: -> Apps Script: {res_z}")
+            if res_z.get("ok"):
+                state["last_zdrive_sync"] = dt.datetime.now().isoformat()
 
-    save_json(state_path, state)
+        if telemetry is not None:
+            res_t = post_to_apps_script(url, {"action": "bridge_sync_telemetry", "bridgeKey": bridge_key, "telemetry": telemetry})
+            log(f"Đồng bộ Telemetry -> Apps Script: {res_t}")
+            if res_t.get("ok"):
+                state["last_telemetry_sync"] = dt.datetime.now().isoformat()
+                state["last_telemetry"] = telemetry
+
+        save_json(state_path, state)
+        return {"ok": True, "outlook_new_count": len(new_mails), "telemetry": telemetry}
+
+
+# ==============================================================================
+# 5. LOCAL BRIDGE HTTP API (--serve, CHỈ CHO PHÉP 127.0.0.1:8788 & CORS WHITELIST)
+# ==============================================================================
+
+def make_bridge_handler(config: Dict[str, Any], state_path: Path):
+    cdp_port = int(config.get("telemetry_cdp_port", 9222))
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _cors(self) -> None:
+            origin = self.headers.get("Origin", "")
+            if origin in ALLOWED_CORS_ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+        def _send_json(self, code: int, obj: Dict[str, Any]) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self._cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            log(f"[HTTP] {fmt % args}")
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/api/health"):
+                tabs = get_cdp_tabs(cdp_port)
+                self._send_json(200, {
+                    "ok": True,
+                    "cdpPort": cdp_port,
+                    "cdpOnline": len(tabs) > 0,
+                    "openPortals": {
+                        k: any(dom in (t.get("url") or "").lower() for t in tabs if t.get("type") == "page")
+                        for k, dom in [("xhq", "xhq.vicemhatien.vn"), ("nmbp", "nmbp.vicemhatien.vn"), ("qlgh", "qlgh.vicemhatien.com.vn")]
+                    },
+                })
+                return
+            self._send_json(404, {"ok": False, "error": "not_found"})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            try:
+                payload = json.loads(body) if body.strip() else {}
+            except Exception:
+                payload = {}
+
+            if self.path.startswith("/api/refresh-telemetry"):
+                try:
+                    res = run_sync_cycle(config, state_path, dry_run=False, skip_outlook=True)
+                    self._send_json(200, {"ok": True, "telemetry": res.get("telemetry")})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if self.path.startswith("/api/open-portal"):
+                target = str(payload.get("portal") or "all").lower()
+                keys = ["xhq", "nmbp", "qlgh"] if target == "all" else ([target] if target in PORTAL_URLS else [])
+                if not keys:
+                    self._send_json(400, {"ok": False, "error": "portal không hợp lệ"})
+                    return
+                opened = {}
+                for k in keys:
+                    opened[k] = open_cdp_tab(PORTAL_URLS[k], cdp_port)
+                self._send_json(200, {"ok": any(opened.values()), "opened": opened, "cdpPort": cdp_port})
+                return
+
+            self._send_json(404, {"ok": False, "error": "not_found"})
+
+    return Handler
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="VICEM 3D Operational Hub — Local Sync Bridge")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Đường dẫn bridge_config.json")
-    parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="Đường dẫn file lưu EntryID đã quét")
-    parser.add_argument("--once", action="store_true", help="Chạy 1 lượt rồi thoát")
-    parser.add_argument("--daemon", action="store_true", help="Chạy ngay và lặp định kỳ theo interval_hours")
-    parser.add_argument("--dry-run", action="store_true", help="Chỉ quét & in ra console, không gọi API")
+    parser = argparse.ArgumentParser(description="XXM 3D OPERATION — Local Sync Bridge")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH)
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--daemon", action="store_true")
+    parser.add_argument("--serve", action="store_true", help="Chạy HTTP bridge cục bộ 127.0.0.1:8788")
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     if not args.config.exists():
         log(f"Chưa tìm thấy file cấu hình: {args.config}")
-        log("Hãy copy scripts/bridge_config.example.json thành scripts/bridge_config.json và điền thông số thật.")
         return 1
 
     config = load_json(args.config)
     interval_hours = max(0.5, float(config.get("interval_hours", 2)))
 
+    if args.serve:
+        port = int(config.get("local_server_port", 8788))
+
+        def _periodic_loop() -> None:
+            interval_sec = interval_hours * 3600
+            log(f"Luồng đồng bộ nền đã bật (chu kỳ {interval_hours:g} giờ / {int(interval_hours * 60)} phút).")
+            while True:
+                time.sleep(interval_sec)
+                try:
+                    run_sync_cycle(config, args.state, dry_run=False)
+                except Exception as exc:
+                    log(f"Lỗi vòng đồng bộ nền: {exc}")
+
+        threading.Thread(target=_periodic_loop, daemon=True, name="PeriodicSync").start()
+
+        socketserver.TCPServer.allow_reuse_address = True
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.state))
+        log(f"Local bridge API đang lắng nghe tại http://127.0.0.1:{port} (CDP port {config.get('telemetry_cdp_port', 9222)})")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            server.server_close()
+        return 0
+
     if args.daemon and not args.once:
-        log(f"Khởi động cầu nối chế độ định kỳ (mỗi {interval_hours} giờ). Nhấn Ctrl+C để dừng.")
+        log(f"Khởi động cầu nối chế độ định kỳ (mỗi {interval_hours} giờ).")
         while True:
             try:
                 run_sync_cycle(config, args.state, dry_run=args.dry_run)

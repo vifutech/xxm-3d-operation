@@ -3,7 +3,7 @@
  */
 
 import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js';
-import { KANBAN_COLUMNS, escapeHtml, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
+import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
 import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
@@ -69,9 +69,13 @@ function fillSkillForm(skill = null) {
   document.getElementById('skill-delete-btn')?.classList.toggle('hidden', !skill || state.aiSkills.length <= 1);
 }
 
-// Trạng thái bộ chọn ngày trực quan
+// Trạng thái bộ chọn ngày + giờ + phút trực quan
 let dpViewYear = new Date().getFullYear();
 let dpViewMonth = new Date().getMonth();
+let dpSelectedDate = '';
+let dpSelectedHour = '08';
+let dpSelectedMinute = '00';
+let dpHasTime = false;
 
 function sourceLabel(source) {
   if (source === 'outlook' || source === 'mail') return 'Mail';
@@ -105,20 +109,36 @@ function addDaysIso(days) {
   return `${y}-${m}-${day}`;
 }
 
-function setDueDateValue(iso) {
+function parseDueParts(val) {
+  if (!val) return { date: '', hour: '08', minute: '00', hasTime: false };
+  const m = String(val).trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!m) return { date: '', hour: '08', minute: '00', hasTime: false };
+  return { date: m[1], hour: m[2] || '08', minute: m[3] || '00', hasTime: Boolean(m[2]) };
+}
+
+function setDueDateValue(val) {
   const hidden = document.getElementById('task-due');
   const display = document.getElementById('task-due-display');
-  if (hidden) hidden.value = iso || '';
-  if (display) display.textContent = formatDisplayDate(iso);
+  const clean = String(val || '').trim();
+  if (hidden) hidden.value = clean;
+  if (display) display.textContent = formatDueDisplay(clean, false);
+}
+
+function syncDueFromParts() {
+  if (!dpSelectedDate) {
+    setDueDateValue('');
+    return;
+  }
+  const hh = String(dpSelectedHour || '08').padStart(2, '0');
+  const mm = String(dpSelectedMinute || '00').padStart(2, '0');
+  setDueDateValue(dpHasTime ? `${dpSelectedDate} ${hh}:${mm}` : dpSelectedDate);
 }
 
 function renderDatePicker() {
   const pop = document.getElementById('task-calendar-pop');
   if (!pop) return;
 
-  const selectedIso = document.getElementById('task-due')?.value || '';
   const todayIso = getTodayIso();
-
   const firstDay = new Date(dpViewYear, dpViewMonth, 1);
   // Thứ 2 là cột 0, CN là cột 6
   const startOffset = (firstDay.getDay() + 6) % 7;
@@ -135,20 +155,38 @@ function renderDatePicker() {
     const iso = `${dpViewYear}-${String(dpViewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const cls = ['dp-day'];
     if (iso === todayIso) cls.push('is-today');
-    if (iso === selectedIso) cls.push('is-selected');
+    if (iso === dpSelectedDate) cls.push('is-selected');
     cells += `<button type="button" class="${cls.join(' ')}" data-dp-iso="${iso}">${d}</button>`;
   }
+
+  const hourOpts = Array.from({ length: 24 }, (_, i) => {
+    const v = String(i).padStart(2, '0');
+    return `<option value="${v}" ${v === dpSelectedHour ? 'selected' : ''}>${v}</option>`;
+  }).join('');
+  const minOpts = Array.from({ length: 60 }, (_, i) => {
+    const v = String(i).padStart(2, '0');
+    return `<option value="${v}" ${v === dpSelectedMinute ? 'selected' : ''}>${v}</option>`;
+  }).join('');
 
   pop.innerHTML = `
     <div class="dp-head">
       <button type="button" class="btn btn-sm btn-ghost" id="dp-prev-month" style="padding:2px 7px">&lsaquo;</button>
       <span>${monthLabel}</span>
       <div style="display:flex;gap:2px;align-items:center">
-        <button type="button" class="btn btn-sm btn-ghost" id="dp-clear-date" title="Bỏ chọn ngày" style="padding:2px 6px;font-size:0.78rem">&times;</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="dp-clear-date" title="Bỏ chọn hạn xử lý" style="padding:2px 6px;font-size:0.78rem">&times;</button>
         <button type="button" class="btn btn-sm btn-ghost" id="dp-next-month" style="padding:2px 7px">&rsaquo;</button>
       </div>
     </div>
     <div class="dp-grid">${cells}</div>
+    <div class="dp-time-row">
+      <span class="dp-time-label">Giờ / Phút:</span>
+      <div class="dp-time-controls">
+        <select id="dp-hour" class="dp-time-select" aria-label="Giờ">${hourOpts}</select>
+        <span class="dp-time-sep">:</span>
+        <select id="dp-minute" class="dp-time-select" aria-label="Phút">${minOpts}</select>
+      </div>
+      <button type="button" id="dp-done-btn" class="btn btn-sm btn-primary" style="padding:4px 10px;font-size:0.74rem">Xong</button>
+    </div>
   `;
 
   pop.querySelector('#dp-prev-month')?.addEventListener('click', () => {
@@ -162,14 +200,34 @@ function renderDatePicker() {
     renderDatePicker();
   });
   pop.querySelector('#dp-clear-date')?.addEventListener('click', () => {
+    dpSelectedDate = '';
+    dpHasTime = false;
     setDueDateValue('');
     pop.classList.add('hidden');
   });
   pop.querySelectorAll('[data-dp-iso]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      setDueDateValue(btn.getAttribute('data-dp-iso') || '');
-      pop.classList.add('hidden');
+      dpSelectedDate = btn.getAttribute('data-dp-iso') || '';
+      dpHasTime = true;
+      syncDueFromParts();
+      renderDatePicker();
     });
+  });
+  pop.querySelector('#dp-hour')?.addEventListener('change', (e) => {
+    dpSelectedHour = e.target.value;
+    if (!dpSelectedDate) dpSelectedDate = getTodayIso();
+    dpHasTime = true;
+    syncDueFromParts();
+  });
+  pop.querySelector('#dp-minute')?.addEventListener('change', (e) => {
+    dpSelectedMinute = e.target.value;
+    if (!dpSelectedDate) dpSelectedDate = getTodayIso();
+    dpHasTime = true;
+    syncDueFromParts();
+  });
+  pop.querySelector('#dp-done-btn')?.addEventListener('click', () => {
+    if (dpSelectedDate) syncDueFromParts();
+    pop.classList.add('hidden');
   });
 }
 
@@ -241,7 +299,7 @@ export function renderKanbanBoard(onMoveToast) {
               ${showPriorityTag ? `<span class="tag tag-${escapeHtml(t.priority)}">${priorityLabel(t.priority)}</span>` : ''}
               ${showSourceTag ? (isMailSource(t.source) ? `<span class="tag tag-outlook">Mail</span>` : `<span class="tag">Zalo</span>`) : ''}
               ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}" title="${escapeHtml(aiActionLabel(t.aiAction))}">${t.aiStatus === 'running' ? '⚡ ' : ''}${escapeHtml(t.aiAgent)}</span>` : ''}
-              ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(formatDisplayDate(t.dueDate).slice(0, 5))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDisplayDate(t.dueDate).slice(0, 5))}</span>` : '')}
+              ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : '')}
             </div>
             <div class="task-card-actions" style="gap:4px">
               <button type="button" class="task-icon-btn js-edit-task" data-task-id="${escapeHtml(t.id)}" title="Sửa công việc">
@@ -447,9 +505,14 @@ export function openTaskModal(task = null, defaultNodeId = null, lockNode = fals
     }
   }
 
-  const dueIso = task ? (task.dueDate || '') : '';
-  setDueDateValue(dueIso);
-  const initDate = dueIso ? new Date(dueIso + 'T00:00:00') : new Date();
+  const dueRaw = task ? (task.dueDate || '') : '';
+  const dueParts = parseDueParts(dueRaw);
+  dpSelectedDate = dueParts.date;
+  dpSelectedHour = dueParts.hour;
+  dpSelectedMinute = dueParts.minute;
+  dpHasTime = dueParts.hasTime;
+  setDueDateValue(dueRaw);
+  const initDate = dpSelectedDate ? new Date(dpSelectedDate + 'T00:00:00') : new Date();
   if (!isNaN(initDate.getTime())) {
     dpViewYear = initDate.getFullYear();
     dpViewMonth = initDate.getMonth();
@@ -513,6 +576,14 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
       renderDatePicker();
       pop.classList.remove('hidden');
     } else {
+      pop.classList.add('hidden');
+    }
+  });
+
+  document.addEventListener('click', (ev) => {
+    const pop = document.getElementById('task-calendar-pop');
+    if (!pop || pop.classList.contains('hidden')) return;
+    if (!ev.target.closest('.datepicker-wrap')) {
       pop.classList.add('hidden');
     }
   });

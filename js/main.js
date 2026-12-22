@@ -2,7 +2,15 @@
  * VICEM 3D Operational Hub — Main App Controller
  */
 
-import { apiBootstrap, apiDeleteTask, apiLogin, apiLogout } from './api.js';
+import {
+  apiBootstrap,
+  apiDeleteTask,
+  apiLogin,
+  apiLogout,
+  localBridgeHealth,
+  localBridgeOpenPortal,
+  localBridgeRefreshTelemetry
+} from './api.js';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -13,13 +21,14 @@ import {
   submitVoiceQuery
 } from './assistant.js';
 import {
+  PORTAL_LINKS,
   escapeHtml,
   formatClock,
+  formatDueDisplay,
   getCurrentShiftInfo,
   initVicemLogos,
   isTaskOverdue,
-  refreshIcons,
-  zStatusLabel
+  refreshIcons
 } from './config.js';
 import {
   initKanbanBindings,
@@ -69,6 +78,7 @@ const OVERLAY_IDS = [
   'task-modal',
   'skill-modal',
   'mail-confirm-modal',
+  'portal-connect-modal',
   'settings-modal'
 ];
 
@@ -109,6 +119,27 @@ function closeAllOverlays() {
  * UI RENDERERS (Shift, Core HUD, Node Drawer, 3D Stats)
  * ============================================================================ */
 
+function fmtTon(val) {
+  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) return '--';
+  return Number(val).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+
+function fmtInt(val) {
+  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) return '--';
+  return Number(val).toLocaleString('vi-VN');
+}
+
+function portalStatusLabel(st) {
+  switch (st) {
+    case 'ok': return 'Đã kết nối';
+    case 'login_required': return 'Cần đăng nhập';
+    case 'tab_closed': return 'Chưa mở tab';
+    case 'wrong_page': return 'Sai trang báo cáo';
+    case 'error': return 'Lỗi đọc';
+    default: return 'Chờ đồng bộ';
+  }
+}
+
 function renderShiftAndCoreHud() {
   const now = new Date();
   const shift = getCurrentShiftInfo(now, state.shifts);
@@ -121,7 +152,8 @@ function renderShiftAndCoreHud() {
   if (hName) hName.textContent = shift.name;
   if (hClock) hClock.textContent = clock;
 
-  const hasWarn = state.zFiles.some((f) => f.status === 'stale' || f.status === 'missing' || f.status === 'error');
+  const p = (state.telemetry && state.telemetry.portals) || {};
+  const hasWarn = ['xhq', 'nmbp', 'qlgh'].some((k) => p[k] && p[k].status && p[k].status !== 'ok' && p[k].status !== 'unknown');
   const liveDot = document.getElementById('header-live-dot');
   if (liveDot) liveDot.classList.toggle('is-warn', hasWarn);
 
@@ -140,18 +172,220 @@ function renderShiftAndCoreHud() {
     }).join('');
   }
 
-  const zDetail = document.getElementById('core-zfiles-detail');
-  if (zDetail) {
-    zDetail.innerHTML = state.zFiles.map((f) => `
-      <div class="stat-box" style="display:flex;flex-direction:column;gap:4px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <strong style="font-size:0.84rem">${escapeHtml(f.name)}</strong>
-          <span class="status-pill status-${escapeHtml(f.status || 'unknown')}">${zStatusLabel(f.status)}</span>
+  const teleDetail = document.getElementById('core-telemetry-detail');
+  if (teleDetail) {
+    const t = state.telemetry || {};
+    const inv = t.inventory || {};
+    const q = t.queues || {};
+    teleDetail.innerHTML = `
+      <div class="stat-box" style="display:flex;flex-direction:column;gap:5px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:0.84rem">Tồn cuối XHQ (${escapeHtml(t.reportDate || '--')})</strong>
+          <span class="status-pill ${p.xhq?.status === 'ok' ? 'status-fresh' : 'status-unknown'}">${portalStatusLabel(p.xhq?.status)}</span>
         </div>
-        <div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(f.summaryNote || 'Chưa có dữ liệu đồng bộ')}</div>
-        ${f.modifiedAt ? `<div style="font-size:0.69rem;color:var(--text-muted)">Sửa cuối: ${escapeHtml(f.modifiedAt.replace('T', ' ').slice(0, 16))} • ${Number(f.sizeKb || 0)} KB</div>` : ''}
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtTon(inv.clinkerTonCuoi)}</strong> tấn</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">PCB40: <strong>${fmtTon(inv.xmPcb40TonCuoi)}</strong> • XCN: <strong>${fmtTon(inv.xmXcnTonCuoi)}</strong> • C150: <strong>${fmtTon(inv.xmC150TonCuoi)}</strong></div>
       </div>
-    `).join('');
+      <div class="stat-box" style="display:flex;flex-direction:column;gap:5px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:0.84rem">Xe chờ (NMBP &amp; QLGH)</strong>
+          <span class="status-pill ${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'status-fresh' : 'status-unknown'}">${(p.nmbp?.status === 'ok' && p.qlgh?.status === 'ok') ? 'Đã kết nối' : 'Kiểm tra cổng'}</span>
+        </div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : ''}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtInt(q.xeChoClinker)}</strong> xe ${q.clinkerDetail ? `(${escapeHtml(q.clinkerDetail)})` : ''}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe ${q.xiMangDetail ? `(${escapeHtml(q.xiMangDetail)})` : ''}</div>
+      </div>
+    `;
+  }
+}
+
+function renderTelemetryPanel() {
+  const bodyEl = document.getElementById('telemetry-body');
+  const footEl = document.getElementById('telemetry-foot');
+  if (!bodyEl || !footEl) return;
+
+  const t = state.telemetry || {};
+  const inv = t.inventory || {};
+  const q = t.queues || {};
+  const p = t.portals || {};
+
+  const syncTimeText = t.syncedAt
+    ? (() => {
+        const d = new Date(t.syncedAt);
+        return Number.isNaN(d.getTime()) ? t.syncedAt.slice(11, 16) : `${formatClock(d)} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      })()
+    : 'Chưa đồng bộ';
+
+  bodyEl.innerHTML = `
+    <div class="tele-section">
+      <div class="tele-section-head">
+        <span>Tồn cuối (XHQ)</span>
+        <span>${escapeHtml(t.reportDate || '--')}</span>
+      </div>
+      <div class="tele-hero-card">
+        <span class="tele-hero-label">CLINKER</span>
+        <span class="tele-hero-val">${fmtTon(inv.clinkerTonCuoi)}<span class="tele-unit">tấn</span></span>
+      </div>
+      <table class="tele-table">
+        <tbody>
+          <tr><td>XM PCB40</td><td>${fmtTon(inv.xmPcb40TonCuoi)} <span class="tele-unit">t</span></td></tr>
+          <tr><td>XM XCN</td><td>${fmtTon(inv.xmXcnTonCuoi)} <span class="tele-unit">t</span></td></tr>
+          <tr><td>XM C150</td><td>${fmtTon(inv.xmC150TonCuoi)} <span class="tele-unit">t</span></td></tr>
+          <tr><td>Tổng Xi măng</td><td>${fmtTon(inv.xmTongTonCuoi)} <span class="tele-unit">t</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sidebar-divider"></div>
+    <div class="tele-section">
+      <div class="tele-section-head">
+        <span>Xe chờ thời gian thực</span>
+        <span>NMBP • QLGH</span>
+      </div>
+      <div class="tele-queue-grid">
+        <div class="tele-queue-row is-green">
+          <div class="tele-q-info">
+            <span class="tele-q-name">Tro bay</span>
+            <span class="tele-q-sub">${escapeHtml(q.troBayDetail || 'Từ NMBP')}</span>
+          </div>
+          <span class="tele-q-val">${fmtInt(q.xeChoTroBay)}<span class="tele-unit">xe</span></span>
+        </div>
+        <div class="tele-queue-row is-amber">
+          <div class="tele-q-info">
+            <span class="tele-q-name">Nhận Clinker</span>
+            <span class="tele-q-sub">${escapeHtml(q.clinkerDetail || 'Từ NMBP')}</span>
+          </div>
+          <span class="tele-q-val">${fmtInt(q.xeChoClinker)}<span class="tele-unit">xe</span></span>
+        </div>
+        <div class="tele-queue-row is-blue">
+          <div class="tele-q-info">
+            <span class="tele-q-name">Nhận Xi măng</span>
+            <span class="tele-q-sub">${escapeHtml(q.xiMangDetail || 'Từ QLGH')}</span>
+          </div>
+          <span class="tele-q-val">${fmtInt(q.xeChoXiMang)}<span class="tele-unit">xe</span></span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const dot = (key, label) => {
+    const st = (p[key] && p[key].status) || 'unknown';
+    const cls = st === 'ok' ? 'is-ok' : (st === 'unknown' ? '' : 'is-warn');
+    return `<button type="button" class="tele-dot-btn ${cls}" data-open-portal-modal="1" title="${label}: ${portalStatusLabel(st)} ${p[key]?.note ? '— ' + escapeHtml(p[key].note) : ''}"><i></i>${label}</button>`;
+  };
+
+  footEl.innerHTML = `
+    <span>${escapeHtml(syncTimeText)}</span>
+    <span class="tele-portal-dots">${dot('xhq', 'XHQ')}${dot('nmbp', 'NMBP')}${dot('qlgh', 'QLGH')}</span>
+  `;
+
+  footEl.querySelectorAll('[data-open-portal-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openPortalConnectModal();
+    });
+  });
+}
+
+async function openPortalConnectModal() {
+  openOverlay('portal-connect-modal', false);
+  const banner = document.getElementById('portal-bridge-status');
+  const listEl = document.getElementById('portal-connect-list');
+  const p = (state.telemetry && state.telemetry.portals) || {};
+
+  if (banner) {
+    banner.className = 'portal-bridge-banner';
+    banner.textContent = 'Đang kiểm tra cầu nối cục bộ trên máy trạm...';
+  }
+
+  let bridgeOnline = false;
+  let openPortals = {};
+  try {
+    const h = await localBridgeHealth();
+    bridgeOnline = Boolean(h && h.ok);
+    openPortals = (h && h.openPortals) || {};
+    if (banner) {
+      banner.className = `portal-bridge-banner ${h.cdpOnline ? 'is-online' : 'is-offline'}`;
+      banner.innerHTML = h.cdpOnline
+        ? `<span><strong>Cầu nối máy trạm đang bật</strong> (Cốc Cốc CDP cổng ${escapeHtml(h.cdpPort)})</span><span class="status-pill status-fresh">Sẵn sàng</span>`
+        : `<span>Đã nối bridge nhưng chưa thấy Cốc Cốc mở cổng debug (${escapeHtml(h.cdpPort)})</span><span class="status-pill status-stale">Cần mở Cốc Cốc</span>`;
+    }
+  } catch {
+    if (banner) {
+      banner.className = 'portal-bridge-banner is-offline';
+      banner.innerHTML = `<span>Không thấy cầu nối cục bộ (<code>127.0.0.1:8788</code>). Bạn vẫn xem được số mới nhất từ Google Sheets.</span><span class="status-pill status-unknown">Chế độ xem</span>`;
+    }
+  }
+
+  if (listEl) {
+    listEl.innerHTML = PORTAL_LINKS.map((item) => {
+      const info = p[item.id] || {};
+      const st = info.status || 'unknown';
+      const pillCls = st === 'ok' ? 'status-fresh' : (st === 'unknown' ? 'status-unknown' : 'status-stale');
+      const tabNote = bridgeOnline ? (openPortals[item.id] ? ' • Đang mở tab' : ' • Chưa mở tab') : '';
+      return `
+        <div class="portal-connect-row">
+          <div class="portal-connect-meta">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <strong>${escapeHtml(item.name)}</strong>
+              <span class="status-pill ${pillCls}">${portalStatusLabel(st)}</span>
+            </div>
+            <span>${escapeHtml(item.desc)}${escapeHtml(tabNote)}</span>
+            ${info.note ? `<span style="color:var(--text-muted)">${escapeHtml(info.note)}</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm js-open-portal" data-portal-id="${escapeHtml(item.id)}" data-portal-url="${escapeHtml(item.url)}">
+            <i data-lucide="log-in" class="ic-cyan"></i>
+            <span>Mở / Đăng nhập</span>
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.js-open-portal').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const pid = btn.getAttribute('data-portal-id');
+        const url = btn.getAttribute('data-portal-url');
+        if (bridgeOnline) {
+          try {
+            const res = await localBridgeOpenPortal(pid);
+            if (res && res.opened && res.opened[pid]) {
+              notify(`Đã mở tab ${pid.toUpperCase()} trên Cốc Cốc máy trạm.`);
+              return;
+            }
+          } catch {
+            // fallback mở cửa sổ trình duyệt thường
+          }
+        }
+        window.open(url, '_blank', 'noopener');
+      });
+    });
+    refreshIcons();
+  }
+}
+
+async function handleRefreshTelemetry(btnEl = null) {
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await localBridgeRefreshTelemetry();
+    if (res && res.telemetry) {
+      state.telemetry = res.telemetry;
+      renderTelemetryPanel();
+      renderShiftAndCoreHud();
+      notify('Đã quét trực tiếp XHQ / NMBP / QLGH và đồng bộ lên hệ thống.');
+      return;
+    }
+  } catch {
+    // Fallback: tải lại bản mới nhất từ Apps Script nếu đang xem ngoài máy trạm
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+
+  try {
+    const data = await apiBootstrap();
+    if (data && data.telemetry) state.telemetry = data.telemetry;
+    renderTelemetryPanel();
+    renderShiftAndCoreHud();
+    notify('Đã tải lại số liệu mới nhất từ Google Sheets.');
+  } catch (err) {
+    notify(`Không làm mới được thông số: ${err.message}`, 'error');
   }
 }
 
@@ -225,7 +459,7 @@ function renderNodeDrawer(nodeId) {
         const overdue = isTaskOverdue(t);
         const isMail = t.source === 'outlook' || t.source === 'mail';
         const nextStatus = t.status === 'todo' ? 'in_progress' : (t.status === 'in_progress' ? 'done' : null);
-        const dateText = formatShortDate(t.dueDate);
+        const dateText = formatDueDisplay(t.dueDate, true);
         return `
           <div class="task-card is-status-${escapeHtml(t.status || 'todo')} ${overdue ? 'is-overdue' : ''}" data-open-task="${escapeHtml(t.id)}">
             <div class="task-card-title">${escapeHtml(t.title)}</div>
@@ -454,16 +688,22 @@ function initSceneIfNeeded() {
 
 function syncSceneSidebarOffset() {
   const sidebar = document.getElementById('left-sidebar');
+  const telePanel = document.getElementById('right-telemetry-panel');
   const appShell = document.getElementById('app-shell');
-  let inset = 0;
+  let leftInset = 0;
+  let rightInset = 0;
   if (sidebar && !sidebar.classList.contains('hidden') && window.innerWidth > 720) {
     const rect = sidebar.getBoundingClientRect();
-    inset = Math.max(0, Math.round(rect.right));
+    leftInset = Math.max(0, Math.round(rect.right));
+  }
+  if (telePanel && !telePanel.classList.contains('hidden') && window.innerWidth > 1080) {
+    const rect = telePanel.getBoundingClientRect();
+    if (rect.width > 0) rightInset = Math.max(0, Math.round(window.innerWidth - rect.left));
   }
   if (appShell) {
-    appShell.style.setProperty('--sidebar-half-offset', `${Math.round(inset / 2)}px`);
+    appShell.style.setProperty('--sidebar-half-offset', `${Math.round((leftInset - rightInset) / 2)}px`);
   }
-  scene3d?.setLeftInset(inset);
+  scene3d?.setViewportInsets(leftInset, rightInset);
 }
 
 async function enterAppAndLoadData() {
@@ -478,6 +718,7 @@ async function enterAppAndLoadData() {
   state.nodes = Array.isArray(data.nodes) ? data.nodes : [];
   state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
   if (Array.isArray(data.zFiles) && data.zFiles.length > 0) state.zFiles = data.zFiles;
+  if (data.telemetry) state.telemetry = data.telemetry;
   state.kpiItems = Array.isArray(data.kpiItems) ? data.kpiItems : [];
   if (Array.isArray(data.skills) && data.skills.length > 0) saveAiSkills(data.skills);
   if (Array.isArray(data.chatSessions) && data.chatSessions.length > 0) saveChatSessions(data.chatSessions);
@@ -544,6 +785,42 @@ function bindGlobalUi() {
   document.getElementById('sidebar-add-task-btn')?.addEventListener('click', () => {
     openTaskModal(null, null);
     updateBackdrop();
+  });
+
+  // Right Telemetry Panel controls
+  document.getElementById('telemetry-collapse-btn')?.addEventListener('click', () => {
+    const panel = document.getElementById('right-telemetry-panel');
+    panel?.classList.add('hidden');
+    panel?.classList.remove('is-force-open');
+    document.getElementById('telemetry-expand-btn')?.classList.remove('hidden');
+    syncSceneSidebarOffset();
+  });
+  document.getElementById('telemetry-expand-btn')?.addEventListener('click', () => {
+    const panel = document.getElementById('right-telemetry-panel');
+    panel?.classList.remove('hidden');
+    panel?.classList.add('is-force-open');
+    document.getElementById('telemetry-expand-btn')?.classList.add('hidden');
+    requestAnimationFrame(syncSceneSidebarOffset);
+  });
+  document.getElementById('open-portals-btn')?.addEventListener('click', openPortalConnectModal);
+  document.getElementById('telemetry-refresh-btn')?.addEventListener('click', (ev) => {
+    handleRefreshTelemetry(ev.currentTarget);
+  });
+  document.getElementById('portal-open-all-btn')?.addEventListener('click', async () => {
+    try {
+      const res = await localBridgeOpenPortal('all');
+      if (res && res.ok) {
+        notify('Đã mở cả 3 cổng trên Cốc Cốc máy trạm. Anh đăng nhập 1 lần là xong.');
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    PORTAL_LINKS.forEach((p) => window.open(p.url, '_blank', 'noopener'));
+  });
+  document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async (ev) => {
+    await handleRefreshTelemetry(ev.currentTarget);
+    openPortalConnectModal();
   });
 
   // Header & Core Triggers
@@ -774,6 +1051,7 @@ function registerStoreListeners() {
     }
     if (topic === 'all') {
       renderShiftAndCoreHud();
+      renderTelemetryPanel();
     }
   });
 }
