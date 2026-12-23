@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261223e" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261223e" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261223f" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261223f" />
 
   <script type="importmap">
     {
@@ -285,6 +285,25 @@
       </div>
 
       <nav class="header-actions">
+        <div class="mobile-panels-wrap">
+          <button id="mobile-panels-btn" type="button" class="btn btn-sm" aria-expanded="false" aria-haspopup="true" title="Chọn bảng hiển thị">
+            <i data-lucide="layers" class="ic-cyan"></i>
+            <span>Bảng</span>
+            <i data-lucide="chevron-down"></i>
+          </button>
+          <div id="mobile-panels-menu" class="mobile-panels-menu glass-strong hidden" role="menu">
+            <button type="button" class="mobile-panel-opt" data-toggle-panel="sidebar" role="menuitem">
+              <i data-lucide="clipboard-list" class="ic-blue"></i>
+              <span class="mp-label">Tổng quan công việc</span>
+              <span id="mp-state-sidebar" class="mp-state">Đóng</span>
+            </button>
+            <button type="button" class="mobile-panel-opt" data-toggle-panel="telemetry" role="menuitem">
+              <i data-lucide="warehouse" class="ic-cyan"></i>
+              <span class="mp-label">Quản lý tồn</span>
+              <span id="mp-state-telemetry" class="mp-state">Đóng</span>
+            </button>
+          </div>
+        </div>
         <button id="open-kanban-btn" type="button" class="btn btn-sm">
           <i data-lucide="layout-dashboard" class="ic-cyan"></i>
           <span class="btn-label-hide-sm">Kanban</span>
@@ -958,6 +977,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261223e"></script>
+  <script type="module" src="./js/main.js?v=20261223f"></script>
 </body>
 </html>

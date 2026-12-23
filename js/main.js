@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223e';
+} from './api.js?v=20261223f';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223e';
+} from './assistant.js?v=20261223f';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,15 +34,15 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223e';
+} from './config.js?v=20261223f';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223e';
-import { VicemScene3D } from './scene3d.js?v=20261223e';
+} from './kanban.js?v=20261223f';
+import { VicemScene3D } from './scene3d.js?v=20261223f';
 import {
   clearSession,
   emit,
@@ -568,34 +568,52 @@ async function openPortalConnectModal(preserveWorkBanner = false) {
   }
 }
 
+let telemetryRefreshInFlight = false;
+
+function setRefreshButtonsBusy(busy, extraBtn = null) {
+  const btns = new Set([
+    document.getElementById('telemetry-refresh-btn'),
+    document.getElementById('portal-refresh-now-btn'),
+    extraBtn
+  ].filter(Boolean));
+  btns.forEach((b) => {
+    b.disabled = Boolean(busy);
+    b.setAttribute('aria-busy', String(Boolean(busy)));
+  });
+  document.getElementById('telemetry-refresh-btn')?.classList.toggle('is-spinning', Boolean(busy));
+}
+
 async function handleRefreshTelemetry(btnEl = null) {
-  const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
-  if (btnEl) btnEl.disabled = true;
-  refreshIconBtn?.classList.add('is-spinning');
+  if (telemetryRefreshInFlight) return;
+  telemetryRefreshInFlight = true;
+  setRefreshButtonsBusy(true, btnEl);
   try {
-    const res = await localBridgeRefreshTelemetry({ mode: 'all', pushSheets: true, forceReload: true });
-    if (res && res.telemetry) {
-      state.telemetry = res.telemetry;
+    let bridgeOk = false;
+    try {
+      const res = await localBridgeRefreshTelemetry({ mode: 'all', pushSheets: true, forceReload: true });
+      if (res && res.telemetry) {
+        state.telemetry = res.telemetry;
+        renderTelemetryPanel();
+        renderShiftAndCoreHud();
+        notify('Đã cập nhật số liệu mới nhất.');
+        bridgeOk = true;
+      }
+    } catch {
+      // Fallback sang Google Sheets nếu không kết nối được cầu nối
+    }
+
+    if (!bridgeOk) {
+      const data = await apiBootstrap();
+      if (data && data.telemetry) state.telemetry = data.telemetry;
       renderTelemetryPanel();
       renderShiftAndCoreHud();
-      notify('Đã nạp số liệu mới nhất từ BCSX ca XXM / NMBP / QLGH.');
-      return;
+      notify('Đã tải số liệu mới nhất từ Google Sheets.');
     }
-  } catch {
-    // Fallback: tải lại bản mới nhất từ Apps Script nếu đang xem ngoài máy trạm
-  } finally {
-    if (btnEl) btnEl.disabled = false;
-    refreshIconBtn?.classList.remove('is-spinning');
-  }
-
-  try {
-    const data = await apiBootstrap();
-    if (data && data.telemetry) state.telemetry = data.telemetry;
-    renderTelemetryPanel();
-    renderShiftAndCoreHud();
-    notify('Đã tải lại số liệu mới nhất từ Google Sheets.');
   } catch (err) {
-    notify(`Không làm mới được thông số: ${err.message}`, 'error');
+    notify(`Không làm mới được số liệu: ${formatErrorVi(err)}`, 'error');
+  } finally {
+    setRefreshButtonsBusy(false, btnEl);
+    telemetryRefreshInFlight = false;
   }
 }
 
@@ -901,12 +919,7 @@ function syncSceneSidebarOffset() {
   let rightInset = 0;
   let bottomInset = 0;
 
-  if (isMobile) {
-    if (telePanel && !telePanel.classList.contains('hidden')) {
-      const rect = telePanel.getBoundingClientRect();
-      if (rect.height > 0) bottomInset = Math.round(rect.height + 10);
-    }
-  } else {
+  if (!isMobile) {
     if (sidebar && !sidebar.classList.contains('hidden')) {
       const rect = sidebar.getBoundingClientRect();
       leftInset = Math.max(0, Math.round(rect.right));
@@ -926,11 +939,12 @@ let bootQueueRefreshInFlight = false;
 let bootLiveTelemetryReady = false;
 
 async function refreshLiveQueuesOnBoot() {
-  if (bootQueueRefreshInFlight) return;
+  if (bootQueueRefreshInFlight || telemetryRefreshInFlight) return;
   bootQueueRefreshInFlight = true;
-  const refreshIconBtn = document.getElementById('telemetry-refresh-btn');
+  telemetryRefreshInFlight = true;
+  setRefreshButtonsBusy(true);
   try {
-    // 1. Hiện tức thì bản cục bộ mới nhất từ cầu nối (~20ms)
+    // 1. Hiện tức thì bản cục bộ mới nhất từ cầu nối (~4ms)
     const h = await localBridgeHealth().catch(() => null);
     if (h && h.lastTelemetry) {
       state.telemetry = h.lastTelemetry;
@@ -941,7 +955,6 @@ async function refreshLiveQueuesOnBoot() {
     if (!h || !h.ok) return;
 
     // 2. Nạp số liệu sống mới nhất (0 lượt ghi Google Sheets!)
-    refreshIconBtn?.classList.add('is-spinning');
     const res = await localBridgeRefreshTelemetry({ mode: 'all', pushSheets: false, forceReload: false });
     if (res && res.telemetry) {
       state.telemetry = res.telemetry;
@@ -952,9 +965,118 @@ async function refreshLiveQueuesOnBoot() {
   } catch {
     // Mở ngoài máy trạm hoặc cầu nối chưa bật: giữ dữ liệu mới nhất từ Google Sheets
   } finally {
-    refreshIconBtn?.classList.remove('is-spinning');
+    setRefreshButtonsBusy(false);
     bootQueueRefreshInFlight = false;
+    telemetryRefreshInFlight = false;
   }
+}
+
+function syncMobilePanelsMenu() {
+  const sb = document.getElementById('left-sidebar');
+  const tp = document.getElementById('right-telemetry-panel');
+  const sbOpen = Boolean(sb && !sb.classList.contains('hidden'));
+  const tpOpen = Boolean(tp && !tp.classList.contains('hidden'));
+  const stSb = document.getElementById('mp-state-sidebar');
+  const stTp = document.getElementById('mp-state-telemetry');
+  if (stSb) {
+    stSb.textContent = sbOpen ? 'Đang mở' : 'Đóng';
+    stSb.classList.toggle('is-open', sbOpen);
+  }
+  if (stTp) {
+    stTp.textContent = tpOpen ? 'Đang mở' : 'Đóng';
+    stTp.classList.toggle('is-open', tpOpen);
+  }
+}
+
+function initDraggableElonWidget() {
+  const widget = document.getElementById('elon-floating-widget');
+  if (!widget) return;
+  const POS_KEY = 'vicem_hub_elon_pos';
+
+  const applyClampedPos = (left, top, save = false) => {
+    const rect = widget.getBoundingClientRect();
+    const w = rect.width || 60;
+    const h = rect.height || 60;
+    const minTop = window.innerWidth <= 768 ? 64 : 76;
+    const maxLeft = Math.max(8, window.innerWidth - w - 8);
+    const maxTop = Math.max(minTop, window.innerHeight - h - 8);
+    const x = Math.min(maxLeft, Math.max(8, Math.round(left)));
+    const y = Math.min(maxTop, Math.max(minTop, Math.round(top)));
+    widget.style.left = `${x}px`;
+    widget.style.top = `${y}px`;
+    widget.style.right = 'auto';
+    widget.style.bottom = 'auto';
+    widget.classList.toggle('is-left-side', x + w / 2 < window.innerWidth / 2);
+    if (save) {
+      try { localStorage.setItem(POS_KEY, JSON.stringify({ x, y })); } catch {}
+    }
+  };
+
+  try {
+    const raw = localStorage.getItem(POS_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        requestAnimationFrame(() => applyClampedPos(saved.x, saved.y, false));
+      }
+    }
+  } catch {}
+
+  let dragActive = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let origLeft = 0;
+  let origTop = 0;
+  let suppressClickUntil = 0;
+
+  widget.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    if (e.target.closest('.elon-voice-bubble')) return;
+    const rect = widget.getBoundingClientRect();
+    dragActive = true;
+    moved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    origLeft = rect.left;
+    origTop = rect.top;
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!dragActive) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!moved && Math.hypot(dx, dy) < 8) return;
+    moved = true;
+    widget.classList.add('is-dragging');
+    applyClampedPos(origLeft + dx, origTop + dy, false);
+  });
+
+  const endDrag = () => {
+    if (!dragActive) return;
+    dragActive = false;
+    widget.classList.remove('is-dragging');
+    if (moved) {
+      const rect = widget.getBoundingClientRect();
+      applyClampedPos(rect.left, rect.top, true);
+      suppressClickUntil = Date.now() + 260;
+    }
+  };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  widget.addEventListener('click', (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  window.addEventListener('resize', () => {
+    if (widget.style.left && widget.style.top) {
+      applyClampedPos(parseFloat(widget.style.left), parseFloat(widget.style.top), false);
+    }
+  });
 }
 
 async function enterAppAndLoadData() {
@@ -963,10 +1085,11 @@ async function enterAppAndLoadData() {
 
   if (window.innerWidth <= 768) {
     document.getElementById('left-sidebar')?.classList.add('hidden');
-    document.getElementById('sidebar-expand-btn')?.classList.remove('hidden');
-    document.getElementById('right-telemetry-panel')?.classList.remove('hidden');
+    document.getElementById('sidebar-expand-btn')?.classList.add('hidden');
+    document.getElementById('right-telemetry-panel')?.classList.add('hidden');
     document.getElementById('telemetry-expand-btn')?.classList.add('hidden');
   }
+  syncMobilePanelsMenu();
 
   initSceneIfNeeded();
   requestAnimationFrame(syncSceneSidebarOffset);
@@ -1082,18 +1205,64 @@ function bindGlobalUi() {
     }
   });
 
+  // Mobile Header Dropdown cho Tổng quan công việc & Quản lý tồn
+  const mpBtn = document.getElementById('mobile-panels-btn');
+  const mpMenu = document.getElementById('mobile-panels-menu');
+  const closeMpMenu = () => {
+    mpMenu?.classList.add('hidden');
+    mpBtn?.setAttribute('aria-expanded', 'false');
+  };
+  mpBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (!mpMenu) return;
+    const willOpen = mpMenu.classList.contains('hidden');
+    mpMenu.classList.toggle('hidden', !willOpen);
+    mpBtn.setAttribute('aria-expanded', String(willOpen));
+    syncMobilePanelsMenu();
+  });
+  mpMenu?.querySelectorAll('[data-toggle-panel]').forEach((item) => {
+    item.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const target = item.getAttribute('data-toggle-panel');
+      const sb = document.getElementById('left-sidebar');
+      const tp = document.getElementById('right-telemetry-panel');
+      if (target === 'sidebar' && sb) {
+        const show = sb.classList.contains('hidden');
+        sb.classList.toggle('hidden', !show);
+        if (show && tp) tp.classList.add('hidden');
+      } else if (target === 'telemetry' && tp) {
+        const show = tp.classList.contains('hidden');
+        tp.classList.toggle('hidden', !show);
+        tp.classList.toggle('is-force-open', show);
+        if (show && sb) sb.classList.add('hidden');
+      }
+      closeMpMenu();
+      syncMobilePanelsMenu();
+      requestAnimationFrame(syncSceneSidebarOffset);
+    });
+  });
+  document.addEventListener('click', (ev) => {
+    if (!mpMenu || mpMenu.classList.contains('hidden')) return;
+    if (!ev.target.closest('.mobile-panels-wrap')) closeMpMenu();
+  });
+
   // Left Sidebar controls
   document.getElementById('sidebar-collapse-btn')?.addEventListener('click', () => {
     document.getElementById('left-sidebar')?.classList.add('hidden');
-    document.getElementById('sidebar-expand-btn')?.classList.remove('hidden');
+    document.getElementById('sidebar-expand-btn')?.classList.toggle('hidden', window.innerWidth <= 768);
+    syncMobilePanelsMenu();
     syncSceneSidebarOffset();
   });
   document.getElementById('sidebar-expand-btn')?.addEventListener('click', () => {
     document.getElementById('left-sidebar')?.classList.remove('hidden');
     document.getElementById('sidebar-expand-btn')?.classList.add('hidden');
+    syncMobilePanelsMenu();
     requestAnimationFrame(syncSceneSidebarOffset);
   });
-  window.addEventListener('resize', syncSceneSidebarOffset);
+  window.addEventListener('resize', () => {
+    syncMobilePanelsMenu();
+    syncSceneSidebarOffset();
+  });
   document.getElementById('sidebar-add-task-btn')?.addEventListener('click', () => {
     openTaskModal(null, null);
     updateBackdrop();
@@ -1104,7 +1273,8 @@ function bindGlobalUi() {
     const panel = document.getElementById('right-telemetry-panel');
     panel?.classList.add('hidden');
     panel?.classList.remove('is-force-open');
-    document.getElementById('telemetry-expand-btn')?.classList.remove('hidden');
+    document.getElementById('telemetry-expand-btn')?.classList.toggle('hidden', window.innerWidth <= 768);
+    syncMobilePanelsMenu();
     syncSceneSidebarOffset();
   });
   document.getElementById('telemetry-expand-btn')?.addEventListener('click', () => {
@@ -1112,6 +1282,7 @@ function bindGlobalUi() {
     panel?.classList.remove('hidden');
     panel?.classList.add('is-force-open');
     document.getElementById('telemetry-expand-btn')?.classList.add('hidden');
+    syncMobilePanelsMenu();
     requestAnimationFrame(syncSceneSidebarOffset);
   });
   document.getElementById('open-portals-btn')?.addEventListener('click', openPortalConnectModal);
@@ -1131,6 +1302,7 @@ function bindGlobalUi() {
     PORTAL_LINKS.forEach((p) => window.open(p.url, '_blank', 'noopener'));
   });
   document.getElementById('portal-refresh-now-btn')?.addEventListener('click', async () => {
+    if (telemetryRefreshInFlight) return;
     setPortalWorkState('working', 'Đang nạp trực tiếp BCSX ca XXM / NMBP / QLGH...');
     try {
       await handleRefreshTelemetry();
@@ -1138,7 +1310,7 @@ function bindGlobalUi() {
       setPortalWorkState(s.allOk ? 'done' : 'warn', s.text);
       await openPortalConnectModal(true);
     } catch (err) {
-      setPortalWorkState('warn', `Lỗi quét: ${err.message}`);
+      setPortalWorkState('warn', `Lỗi quét: ${formatErrorVi(err)}`);
     }
   });
   document.getElementById('portal-save-creds-btn')?.addEventListener('click', async () => {
@@ -1453,6 +1625,7 @@ async function bootstrapApp() {
   if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
   initVicemLogos();
   initGlassSpotlight();
+  initDraggableElonWidget();
   registerStoreListeners();
   bindGlobalUi();
   refreshIcons();

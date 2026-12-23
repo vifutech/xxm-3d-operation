@@ -966,8 +966,11 @@ def _read_bcsx_sheet_fast(xlsx_path: Path, sheet_name: str) -> Optional[Dict[str
     return vals
 
 
-def collect_bcsx_inventory(config: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+def collect_bcsx_inventory(config: Optional[Dict[str, Any]] = None, force_reload: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
     """Đọc Tồn Clinker (I17) & Tồn cuối Xi măng (hàng 44: C44=PCB40, D44=XCN, E44=C150, F44=Tổng) từ BCSX ca XXM."""
+    if force_reload:
+        with _bcsx_cache_lock:
+            _bcsx_cache.clear()
     now = dt.datetime.now()
     # Trước 07:00 sáng (vd: 06:00) -> đang xem Ca 3 của ngày hôm trước
     target_date = (now.date() - dt.timedelta(days=1)) if now.hour < 7 else now.date()
@@ -1622,7 +1625,7 @@ def collect_all_telemetry(
     inv: Dict[str, Any] = {}
     report_date = ""
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        fut_bcsx = None if queues_only else pool.submit(collect_bcsx_inventory, config)
+        fut_bcsx = None if queues_only else pool.submit(collect_bcsx_inventory, config, force_reload)
         fut_nmbp = pool.submit(collect_nmbp_telemetry, port, config)
         fut_qlgh = pool.submit(collect_qlgh_telemetry, port, config, force_reload)
 

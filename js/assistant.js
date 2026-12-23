@@ -10,7 +10,7 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223e';
+} from './api.js?v=20261223f';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -24,7 +24,7 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223e';
+} from './config.js?v=20261223f';
 import { getNodeById, saveChatSessions, saveGeminiModel, state } from './state.js';
 
 const ragState = {

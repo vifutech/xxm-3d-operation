@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223e';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223f';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -302,6 +302,8 @@ async function refreshRemoteBridgeFromServer() {
   return refreshingTunnelPromise;
 }
 
+let preferredBridgeRoute = null; // 'local' | 'remote' | null
+
 function isLocalhostPage() {
   try {
     const h = String(window.location.hostname || '').toLowerCase();
@@ -311,31 +313,78 @@ function isLocalhostPage() {
   }
 }
 
-async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemote = false) {
-  const localTimeout = isLocalhostPage() ? Math.min(timeoutMs, 4500) : Math.min(timeoutMs, 900);
+async function resolveBridgeRoute(allowRemote = false) {
+  if (preferredBridgeRoute === 'local') return 'local';
+  if (preferredBridgeRoute === 'remote' && allowRemote) return 'remote';
+
+  const probeTimeout = isLocalhostPage() ? 2500 : 800;
   try {
-    return await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, localTimeout);
-  } catch (localErr) {
-    const remoteUrl = state.remoteBridge && state.remoteBridge.url;
-    const remoteToken = state.remoteBridge && state.remoteBridge.token;
-    if (!allowRemote || !remoteUrl || !remoteToken) {
-      throw localErr;
+    await fetchSingleBridge(LOCAL_BRIDGE_URL, '/api/health', { method: 'GET' }, probeTimeout);
+    preferredBridgeRoute = 'local';
+    return 'local';
+  } catch {
+    if (allowRemote && state.remoteBridge && state.remoteBridge.url && state.remoteBridge.token) {
+      preferredBridgeRoute = 'remote';
+      return 'remote';
     }
+    return 'local';
+  }
+}
+
+async function fetchRemoteWithRetry(path, options = {}, timeoutMs = 8000) {
+  const remoteUrl = state.remoteBridge && state.remoteBridge.url;
+  const remoteToken = state.remoteBridge && state.remoteBridge.token;
+  if (!remoteUrl || !remoteToken) {
+    throw new Error('Không thể kết nối cầu nối máy trạm.');
+  }
+  try {
+    return await fetchSingleBridge(remoteUrl, path, options, timeoutMs, {
+      'X-Bridge-Token': remoteToken
+    });
+  } catch (remoteErr) {
+    const updated = await refreshRemoteBridgeFromServer();
+    const nextUrl = state.remoteBridge && state.remoteBridge.url;
+    const nextToken = state.remoteBridge && state.remoteBridge.token;
+    if (!updated || !nextUrl || !nextToken || (nextUrl === remoteUrl && nextToken === remoteToken)) {
+      throw remoteErr;
+    }
+    return await fetchSingleBridge(nextUrl, path, options, timeoutMs, {
+      'X-Bridge-Token': nextToken
+    });
+  }
+}
+
+async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemote = false) {
+  const route = (path === '/api/health') ? null : await resolveBridgeRoute(allowRemote);
+
+  if (route === 'remote' && allowRemote) {
     try {
-      return await fetchSingleBridge(remoteUrl, path, options, timeoutMs, {
-        'X-Bridge-Token': remoteToken
-      });
+      return await fetchRemoteWithRetry(path, options, timeoutMs);
     } catch (remoteErr) {
-      const updated = await refreshRemoteBridgeFromServer();
-      const nextUrl = state.remoteBridge && state.remoteBridge.url;
-      const nextToken = state.remoteBridge && state.remoteBridge.token;
-      if (!updated || !nextUrl || !nextToken || (nextUrl === remoteUrl && nextToken === remoteToken)) {
+      // Nếu tunnel đổi hoặc đang ngồi trực tiếp máy trạm thì thử lại cục bộ với đầy đủ timeout
+      try {
+        const localRes = await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, timeoutMs);
+        preferredBridgeRoute = 'local';
+        return localRes;
+      } catch {
         throw remoteErr;
       }
-      return await fetchSingleBridge(nextUrl, path, options, timeoutMs, {
-        'X-Bridge-Token': nextToken
-      });
     }
+  }
+
+  // Khi gọi /api/health từ domain ngoài: thăm dò nhanh để biết local hay remote
+  const localTimeout = (path === '/api/health' && !isLocalhostPage()) ? 800 : timeoutMs;
+  try {
+    const res = await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, localTimeout);
+    preferredBridgeRoute = 'local';
+    return res;
+  } catch (localErr) {
+    if (!allowRemote || !(state.remoteBridge && state.remoteBridge.url && state.remoteBridge.token)) {
+      throw localErr;
+    }
+    const res = await fetchRemoteWithRetry(path, options, timeoutMs);
+    preferredBridgeRoute = 'remote';
+    return res;
   }
 }
 
@@ -347,7 +396,7 @@ export async function localBridgeRefreshTelemetry(options = {}) {
   const mode = options && options.mode === 'queues' ? 'queues' : 'all';
   const pushSheets = Boolean(options && options.pushSheets);
   const forceReload = Boolean(options && options.forceReload);
-  const timeoutMs = mode === 'queues' ? 20000 : 30000;
+  const timeoutMs = mode === 'queues' ? 20000 : 25000;
   return fetchLocalBridge('/api/refresh-telemetry', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
