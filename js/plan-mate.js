@@ -8,7 +8,7 @@
  * - Lưu nháp cục bộ trên localStorage của từng máy (vicem_hub_plan_mate_v3).
  */
 
-import { escapeHtml, refreshIcons } from './config.js?v=20261223n';
+import { escapeHtml, refreshIcons } from './config.js?v=20261223o';
 
 const STORAGE_KEY = 'vicem_hub_plan_mate_v3';
 
@@ -824,4 +824,69 @@ export function initPlanMateBindings({ notify }) {
       if (notify) notify('Không thể sao chép tự động.', 'warn');
     }
   });
+}
+
+/**
+ * Xây dựng ngữ cảnh thông số & công thức chuẩn của App (Kiểm kê Silo & Dầu ADO)
+ * để trợ lý ảo ở MỌI hội thoại luôn ưu tiên dùng sẵn trước khi suy luận chung.
+ * Nếu câu hỏi có chứa số đo bồn dầu / tro bay, tự động tính sẵn khớp 100% công thức App.
+ */
+export function buildPlanMateContext(promptText = '') {
+  const inp = pmState.inputs;
+  const ado = calcAdo(inp.ado);
+  const clk = calcClinker(inp.clinker);
+  const cem = calcCement(inp.cement);
+  const fa = calcFlyAsh(inp.flyAsh);
+
+  const lines = [
+    '### THÔNG SỐ & CÔNG THỨC CHUẨN CỦA APP (KIỂM KÊ SILO & DẦU ADO)',
+    `- Bồn dầu ADO (trụ nằm ngang): bán kính R = ${ado.r} m, chiều dài L = ${ado.l} m, mức tối đa = ${fmt(ado.maxH, 2)} m, dung tích full = ${fmt(ado.vFull, 0)} lít, Vcf = ${ado.vcf}, nhiệt độ chuẩn = ${ado.temp}°C, Dtt = ${ado.dtt} g/ml, D15°C = ${ado.d15} g/ml. Công thức: theta = acos((a - R)/R), V_thuong = -(R^2)*((theta - pi) - 0.5*sin(2*theta))*L*1000, V_15C = V_thuong * Vcf.`,
+    `- Silo Clinker: đo 7 điểm (A lệch +2.63m, A1 +4.10m, A2 +7.30m, B/B1/B2 0m, C +2.63m), cục nặng = ${constNum(inp.clinker.weight, 0)} m, dung trọng = ${clk.density} t/m³, tổng chiều cao = 44.698 m (trụ trên H=1.4m/D=49.6m, trụ chính H=27.1m/D=50m, nón cụt H=16.198m/góc 40°).`,
+    `- Silo Xi măng (5 silo): E (PCB40, 1 ngăn), A (PCB40, 2 ngăn), B (XCN, 2 ngăn), C (XCN, 2 ngăn), D (C150, 2 ngăn); cục nặng = ${cem.weight} m, D1=28m, D2=17m, vách 0.4m, H=49.6m, pi=3.14; dung trọng PCB40=${constNum(inp.cement.densityPcb40, 1.22)}, XCN=${constNum(inp.cement.densityXcn, 1.32)}, C150=${constNum(inp.cement.densityC150, 1.36)} t/m³.`,
+    `- Silo Tro bay: hopper cao 15.5 m (trụ 12 m + nón cụt 3.5 m, D1=4.6 m, D2=0.31 m), dung trọng = ${fa.density} t/m³, độ ẩm = ${fa.moisturePct}%, dung tích full = ${fmt(fa.fullV, 0)} m³.`
+  ];
+
+  // Ghi nhận số đo đang mở trong tab Kiểm kê (nếu người dùng đã nhập)
+  if (ado.hasInput) lines.push(`- [Đang nhập trên tab Dầu ADO]: mức a = ${ado.a} m -> V thường = ${fmt(ado.vAmbient, 0)} lít | V ở 15°C = ${fmt(ado.v15, 0)} lít (${fmt(ado.fillPct, 1)}% đầy).`);
+  if (clk.hasInput) lines.push(`- [Đang nhập trên tab Clinker]: Htb trống = ${fmt(clk.htb, 2)} m (${clk.filledCount}/7 điểm) -> V = ${fmt(clk.volume, 0)} m³ | KL = ${clk.emptyFlag ? 'HẾT CLINKER' : `${fmt(clk.mass, 0)} tấn`}.`);
+  if (cem.hasAnyInput) lines.push(`- [Đang nhập trên tab Xi măng]: Tổng = ${fmt(cem.total, 0)} tấn (PCB40: ${fmt(cem.pcb40, 0)} t | XCN: ${fmt(cem.xcn, 0)} t | C150: ${fmt(cem.c150, 0)} t).`);
+  if (fa.hasInput) lines.push(`- [Đang nhập trên tab Tro bay]: trống = ${fa.emptyM} m -> V = ${fmt(fa.totalV, 0)} m³ | KL = ${fmt(fa.mass, 0)} tấn.`);
+
+  // Tự động tính sẵn chính xác tuyệt đối nếu câu hỏi nhắc bồn dầu / tro bay kèm con số
+  const q = String(promptText || '').toLowerCase();
+  if (/(dầu|ado|bồn\s*dầu)/.test(q)) {
+    const mMatch = q.match(/(\d+(?:[.,]\d+)?)\s*(cm|mm|m)?/g) || [];
+    let levelM = null;
+    for (const token of mMatch) {
+      const mm = token.match(/(\d+(?:[.,]\d+)?)\s*(cm|mm|m)?/);
+      if (!mm) continue;
+      let val = Number(mm[1].replace(',', '.'));
+      if (!Number.isFinite(val)) continue;
+      const unit = mm[2] || '';
+      if (unit === 'cm') val /= 100;
+      else if (unit === 'mm') val /= 1000;
+      if (val >= 0 && val <= ado.maxH && val !== 15) {
+        levelM = val;
+        break;
+      }
+    }
+    if (levelM !== null) {
+      const pre = calcAdo({ ...inp.ado, a: levelM });
+      lines.push(`- [KẾT QUẢ TÍNH CHUẨN TỪ CÔNG THỨC APP CHO BỒN DẦU ADO (mức a = ${levelM} m)]: V thường = ${fmt(pre.vAmbient, 0)} lít | V ở 15°C = ${fmt(pre.v15, 0)} lít | Tỷ lệ đầy = ${fmt(pre.fillPct, 1)}%`);
+    }
+  }
+
+  if (/tro\s*bay/.test(q)) {
+    const mm = q.match(/(\d+(?:[.,]\d+)?)\s*(cm|m)?/);
+    if (mm) {
+      let val = Number(mm[1].replace(',', '.'));
+      if (mm[2] === 'cm') val /= 100;
+      if (Number.isFinite(val) && val >= 0 && val <= 15.5) {
+        const pre = calcFlyAsh({ ...inp.flyAsh, emptyM: val });
+        lines.push(`- [KẾT QUẢ TÍNH CHUẨN TỪ CÔNG THỨC APP CHO SILO TRO BAY (trống ${val} m)]: Cao đống liệu = ${fmt(pre.matH, 2)} m | V trụ = ${fmt(pre.vCyl, 0)} m³ | V nón cụt = ${fmt(pre.vCone, 0)} m³ | Tổng V = ${fmt(pre.totalV, 0)} m³ | Khối lượng = ${fmt(pre.mass, 0)} tấn`);
+      }
+    }
+  }
+
+  return lines.join('\n');
 }

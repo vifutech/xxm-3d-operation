@@ -10,8 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223n';
-import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223n';
+} from './api.js?v=20261223o';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223o';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -25,7 +25,8 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223n';
+} from './config.js?v=20261223o';
+import { buildPlanMateContext } from './plan-mate.js?v=20261223o';
 import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {
@@ -73,18 +74,22 @@ export function syncGeminiModelsUi(models = null) {
 
 function syncActiveSessionToStore() {
   if (!ragState.activeSessionId || ragState.messages.length === 0) return null;
+  const list = [...state.chatSessions];
+  const idx = list.findIndex((s) => s.id === ragState.activeSessionId);
+  const existing = idx >= 0 ? list[idx] : null;
   const firstUser = ragState.messages.find((m) => m.role === 'user');
-  const title = firstUser ? firstUser.text.slice(0, 48) : 'Hội thoại mới';
+  const title = existing && existing.customTitle
+    ? existing.title
+    : (firstUser ? firstUser.text.slice(0, 48) : 'Hội thoại mới');
   const sessionObj = {
     id: ragState.activeSessionId,
     title,
+    customTitle: Boolean(existing && existing.customTitle),
     model: state.geminiModel || getModelList()[0].id,
     messages: ragState.messages.slice(-40),
     updatedAt: new Date().toISOString()
   };
 
-  const list = [...state.chatSessions];
-  const idx = list.findIndex((s) => s.id === sessionObj.id);
   if (idx >= 0) list[idx] = sessionObj;
   else list.unshift(sessionObj);
   list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
@@ -132,19 +137,72 @@ export function renderHistoryList(notify = null) {
   listEl.innerHTML = state.chatSessions.map((s) => `
     <div class="chat-history-item ${s.id === ragState.activeSessionId ? 'is-active' : ''}" data-load-chat="${escapeHtml(s.id)}">
       <div class="chat-history-meta">
-        <div class="chat-history-title">${escapeHtml(s.title || 'Hội thoại mới')}</div>
+        <div class="chat-history-title" title="${escapeHtml(s.title || 'Hội thoại mới')}">${escapeHtml(s.title || 'Hội thoại mới')}</div>
         <div class="chat-history-time">${escapeHtml(formatSessionTime(s.updatedAt))}</div>
       </div>
-      <button type="button" class="task-icon-btn js-del-chat" data-del-chat="${escapeHtml(s.id)}" title="Xóa hội thoại" style="width:20px;height:20px;flex-shrink:0">
-        <i data-lucide="trash-2" class="ic-red"></i>
-      </button>
+      <div class="chat-history-actions">
+        <button type="button" class="task-icon-btn js-rename-chat" data-rename-chat="${escapeHtml(s.id)}" title="Đổi tên hội thoại" style="width:20px;height:20px">
+          <i data-lucide="pencil" class="ic-blue"></i>
+        </button>
+        <button type="button" class="task-icon-btn js-del-chat" data-del-chat="${escapeHtml(s.id)}" title="Xóa hội thoại" style="width:20px;height:20px">
+          <i data-lucide="trash-2" class="ic-red"></i>
+        </button>
+      </div>
     </div>
   `).join('');
 
   listEl.querySelectorAll('[data-load-chat]').forEach((item) => {
     item.addEventListener('click', (ev) => {
-      if (ev.target.closest('.js-del-chat')) return;
+      if (ev.target.closest('.chat-history-actions') || ev.target.closest('.chat-rename-input')) return;
       loadConversation(item.getAttribute('data-load-chat'));
+    });
+  });
+
+  listEl.querySelectorAll('.js-rename-chat').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const id = btn.getAttribute('data-rename-chat');
+      const target = state.chatSessions.find((s) => s.id === id);
+      const itemEl = btn.closest('.chat-history-item');
+      const titleEl = itemEl?.querySelector('.chat-history-title');
+      if (!target || !titleEl) return;
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'chat-rename-input';
+      input.value = target.title || 'Hội thoại mới';
+      input.maxLength = 80;
+      titleEl.replaceWith(input);
+      input.focus();
+      input.select();
+
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        if (save) {
+          const newTitle = input.value.trim().slice(0, 80);
+          if (newTitle && newTitle !== target.title) {
+            const list = state.chatSessions.map((s) => (
+              s.id === id ? { ...s, title: newTitle, customTitle: true } : s
+            ));
+            saveChatSessions(list);
+            const updated = list.find((s) => s.id === id);
+            if (updated) apiSaveChatSession(updated).catch(() => {});
+            const fn = notify || ragState.notify;
+            if (fn) fn('Đã đổi tên hội thoại.');
+          }
+        }
+        renderHistoryList(notify || ragState.notify);
+      };
+
+      input.addEventListener('click', (e) => e.stopPropagation());
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', () => finish(true));
     });
   });
 
@@ -156,8 +214,9 @@ export function renderHistoryList(notify = null) {
       saveChatSessions(state.chatSessions.filter((s) => s.id !== id));
       apiDeleteChatSession(id).catch(() => {});
       if (ragState.activeSessionId === id) startNewConversation();
-      else renderHistoryList(notify);
-      if (notify) notify('Đã xóa hội thoại.');
+      else renderHistoryList(notify || ragState.notify);
+      const fn = notify || ragState.notify;
+      if (fn) fn('Đã xóa hội thoại.');
     });
   });
 
@@ -275,9 +334,9 @@ function buildLiveAppContext() {
   return parts.join('\n\n');
 }
 
-async function assembleContext() {
+async function assembleContext(promptText = '') {
   await ensureRagLoaded();
-  const parts = [buildLiveAppContext()];
+  const parts = [buildPlanMateContext(promptText), buildLiveAppContext()];
   if (ragState.snapshotText) parts.push(ragState.snapshotText.trim());
   const recent = ragState.incidents.slice(-5);
   if (recent.length > 0) {
@@ -286,7 +345,7 @@ async function assembleContext() {
       recent.map((r) => `- ${r.date} | ${r.shift} | ${r.unit} (${r.grade}): ${r.symptom} -> ${r.action}`).join('\n')
     );
   }
-  return parts.join('\n\n');
+  return parts.filter(Boolean).join('\n\n');
 }
 
 function renderAttachmentPreview() {
@@ -466,7 +525,7 @@ async function sendPrompt(prompt, taskType, notify) {
   renderChatLog();
 
   try {
-    const contextText = await assembleContext();
+    const contextText = await assembleContext(text);
     const chosenModel = state.geminiModel || getModelList()[0].id;
     const res = await apiAskGemini({
       mode: 'compact',
@@ -586,8 +645,57 @@ export function initAssistantBindings({ notify, closeModal }) {
     if (notify) notify(`Đã chuyển sang ${lbl}`);
   });
 
+  const sidebarEl = document.getElementById('chat-history-sidebar');
+  const resizerEl = document.getElementById('chat-sidebar-resizer');
+  const WIDTH_KEY = 'vicem_hub_chat_sidebar_w';
+  const applySidebarWidth = (px, persist = false) => {
+    if (!sidebarEl) return;
+    const shell = sidebarEl.closest('.assistant-shell');
+    const maxW = Math.min(380, shell && shell.clientWidth ? Math.round(shell.clientWidth * 0.48) : 380);
+    const w = Math.max(140, Math.min(maxW, Math.round(px)));
+    sidebarEl.style.width = `${w}px`;
+    if (persist) {
+      try { localStorage.setItem(WIDTH_KEY, String(w)); } catch {}
+    }
+  };
+  try {
+    const savedW = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(savedW) && savedW >= 140) applySidebarWidth(savedW, false);
+  } catch {}
+
+  if (resizerEl && sidebarEl) {
+    let dragging = false;
+    let startX = 0;
+    let startW = 214;
+    resizerEl.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startW = sidebarEl.getBoundingClientRect().width || 214;
+      resizerEl.classList.add('is-dragging');
+      document.body.style.userSelect = 'none';
+      try { resizerEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    resizerEl.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      applySidebarWidth(startW + (e.clientX - startX), false);
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      resizerEl.classList.remove('is-dragging');
+      document.body.style.userSelect = '';
+      applySidebarWidth(sidebarEl.getBoundingClientRect().width || 214, true);
+    };
+    resizerEl.addEventListener('pointerup', endDrag);
+    resizerEl.addEventListener('pointercancel', endDrag);
+    resizerEl.addEventListener('dblclick', () => {
+      applySidebarWidth(214, true);
+    });
+  }
+
   document.getElementById('chat-history-toggle-btn')?.addEventListener('click', () => {
-    document.getElementById('chat-history-sidebar')?.classList.toggle('is-collapsed');
+    sidebarEl?.classList.toggle('is-collapsed');
   });
 
   document.getElementById('chat-new-btn')?.addEventListener('click', () => {

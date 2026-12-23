@@ -1708,6 +1708,17 @@ textarea {
   align-items: flex-end;
 }
 
+.chat-composer #chat-input {
+  min-height: 52px;
+  height: 52px;
+  max-height: 52px;
+  padding: 7px 11px;
+  line-height: 1.38;
+  font-size: 0.85rem;
+  resize: none;
+  overflow-y: auto;
+}
+
 /* ============================================================================
  * 6. KPI 13 EMPLOYEES & SETTINGS & CORE TABLE
  * ============================================================================ */
@@ -3874,6 +3885,8 @@ textarea {
 
 .chat-history-sidebar {
   width: 214px;
+  min-width: 140px;
+  max-width: 380px;
   flex-shrink: 0;
   border-right: 1px solid var(--divider);
   padding: 12px 10px;
@@ -3886,6 +3899,55 @@ textarea {
 
 .chat-history-sidebar.is-collapsed {
   display: none;
+}
+
+.chat-sidebar-resizer {
+  width: 6px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  position: relative;
+  touch-action: none;
+}
+
+.chat-sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 99px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.chat-sidebar-resizer:hover::after,
+.chat-sidebar-resizer.is-dragging::after {
+  background: var(--accent-cyan);
+}
+
+.chat-history-sidebar.is-collapsed + .chat-sidebar-resizer {
+  display: none;
+}
+
+.chat-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.chat-rename-input {
+  width: 100%;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--accent-cyan);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  outline: none;
 }
 
 .chat-history-list {
@@ -4259,7 +4321,8 @@ textarea {
     font-size: 0.78rem;
     padding: 7px 10px;
   }
-  .chat-history-sidebar {
+  .chat-history-sidebar,
+  .chat-sidebar-resizer {
     display: none;
   }
   .skill-layout {
