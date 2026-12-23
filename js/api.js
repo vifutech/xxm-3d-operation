@@ -234,12 +234,13 @@ export async function apiConfirmShift3Draft({ to, cc, subject, body, confirmed, 
  * LOCAL BRIDGE API (chỉ hoạt động khi mở trên máy trạm có chạy sync_bridge --serve)
  * ============================================================================ */
 
-async function fetchLocalBridge(path, options = {}, timeoutMs = 8000) {
+async function fetchSingleBridge(baseUrl, path, options = {}, timeoutMs = 8000, extraHeaders = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(`${LOCAL_BRIDGE_URL}${path}`, {
+    const resp = await fetch(`${baseUrl}${path}`, {
       ...options,
+      headers: { ...(options.headers || {}), ...extraHeaders },
       signal: controller.signal
     });
     const data = await resp.json().catch(() => ({}));
@@ -250,8 +251,23 @@ async function fetchLocalBridge(path, options = {}, timeoutMs = 8000) {
   }
 }
 
+async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemote = false) {
+  try {
+    return await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, Math.min(timeoutMs, 4500));
+  } catch (localErr) {
+    const remoteUrl = state.remoteBridge && state.remoteBridge.url;
+    const remoteToken = state.remoteBridge && state.remoteBridge.token;
+    if (!allowRemote || !remoteUrl || !remoteToken) {
+      throw localErr;
+    }
+    return await fetchSingleBridge(remoteUrl, path, options, timeoutMs, {
+      'X-Bridge-Token': remoteToken
+    });
+  }
+}
+
 export async function localBridgeHealth() {
-  return fetchLocalBridge('/api/health', { method: 'GET' }, 3000);
+  return fetchLocalBridge('/api/health', { method: 'GET' }, 6000, true);
 }
 
 export async function localBridgeRefreshTelemetry(options = {}) {
@@ -263,7 +279,7 @@ export async function localBridgeRefreshTelemetry(options = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode, pushSheets, forceReload })
-  }, timeoutMs);
+  }, timeoutMs, true);
 }
 
 export async function localBridgeOpenPortal(portal = 'all') {

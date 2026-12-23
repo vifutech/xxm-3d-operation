@@ -36,6 +36,8 @@ import io
 import json
 import os
 import re
+import secrets
+import shutil
 import socket
 import socketserver
 import ssl
@@ -2050,17 +2052,32 @@ def run_sync_cycle(
 # 5. LOCAL BRIDGE HTTP API (--serve, CHỈ CHO PHÉP 127.0.0.1:8788 & CORS WHITELIST)
 # ==============================================================================
 
-def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: Path):
+def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: Path, remote_token: str = ""):
     cdp_port = int(config.get("telemetry_cdp_port", 9223))
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        def _is_local_request(self) -> bool:
+            # Nếu đi qua Cloudflare Tunnel / proxy thì luôn có CF-Connecting-IP / CF-Ray / X-Forwarded-For
+            if self.headers.get("CF-Connecting-IP") or self.headers.get("CF-Ray") or self.headers.get("X-Forwarded-For"):
+                return False
+            return str(self.client_address[0]) in ("127.0.0.1", "::1")
+
+        def _require_remote_auth(self) -> bool:
+            if self._is_local_request():
+                return True
+            incoming = str(self.headers.get("X-Bridge-Token") or "").strip()
+            if not remote_token or not incoming or not secrets.compare_digest(incoming, remote_token):
+                self._send_json(401, {"ok": False, "error": "unauthorized_remote_bridge"})
+                return False
+            return True
+
         def _cors(self) -> None:
             origin = self.headers.get("Origin", "")
             if origin in ALLOWED_CORS_ORIGINS:
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Bridge-Token")
 
         def _send_json(self, code: int, obj: Dict[str, Any]) -> None:
             try:
@@ -2083,11 +2100,15 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             self.end_headers()
 
         def do_GET(self) -> None:
+            if not self._require_remote_auth():
+                return
+            is_local = self._is_local_request()
             if self.path.startswith("/api/health"):
                 tabs = get_cdp_tabs(cdp_port)
                 st_data = load_json(state_path, {})
                 self._send_json(200, {
                     "ok": True,
+                    "remote": not is_local,
                     "cdpPort": cdp_port,
                     "headless": bool(config.get("headless_browser", True)),
                     "cdpOnline": len(tabs) > 0,
@@ -2099,6 +2120,9 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                 })
                 return
             if self.path.startswith("/api/portal-credentials"):
+                if not is_local:
+                    self._send_json(403, {"ok": False, "error": "local_only"})
+                    return
                 saved = config.get("portal_credentials") or {}
                 out = {}
                 for k in ("xhq", "nmbp", "qlgh"):
@@ -2112,6 +2136,9 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_POST(self) -> None:
+            if not self._require_remote_auth():
+                return
+            is_local = self._is_local_request()
             length = int(self.headers.get("Content-Length") or "0")
             body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
             try:
@@ -2120,6 +2147,9 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                 payload = {}
 
             if self.path.startswith("/api/portal-credentials"):
+                if not is_local:
+                    self._send_json(403, {"ok": False, "error": "local_only"})
+                    return
                 incoming = payload.get("credentials") or {}
                 existing = config.setdefault("portal_credentials", {})
                 for k in ("xhq", "nmbp", "qlgh"):
@@ -2158,6 +2188,9 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                 return
 
             if self.path.startswith("/api/open-portal"):
+                if not is_local:
+                    self._send_json(403, {"ok": False, "error": "local_only"})
+                    return
                 target = str(payload.get("portal") or "all").lower()
                 keys = ["xhq", "nmbp", "qlgh"] if target == "all" else ([target] if target in PORTAL_URLS else [])
                 if not keys:
@@ -2174,6 +2207,81 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
             self._send_json(404, {"ok": False, "error": "not_found"})
 
     return Handler
+
+
+def find_cloudflared_executable() -> Optional[str]:
+    in_path = shutil.which("cloudflared")
+    if in_path:
+        return in_path
+    candidates = [
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "cloudflared", "cloudflared.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "cloudflared", "cloudflared.exe"),
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def start_cloudflare_tunnel_loop(config: Dict[str, Any], port: int, remote_token: str) -> Dict[str, Any]:
+    """Khởi chạy cloudflared ẩn & tự đăng ký URL https://*.trycloudflare.com lên Apps Script."""
+    holder: Dict[str, Any] = {"proc": None, "url": ""}
+    exe = find_cloudflared_executable()
+    if not exe or not config.get("cloudflare_tunnel_enabled", True):
+        if not exe:
+            log("Chưa thấy cloudflared.exe — bỏ qua Cloudflare Tunnel (chỉ chạy cục bộ 127.0.0.1).")
+        return holder
+
+    apps_url = str(config.get("apps_script_url", "")).strip()
+    bridge_key = str(config.get("bridge_api_key", "")).strip()
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def _runner() -> None:
+        while True:
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    [exe, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=creationflags,
+                )
+                holder["proc"] = proc
+                registered = False
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+                        if m and not registered:
+                            tunnel_url = m.group(0)
+                            holder["url"] = tunnel_url
+                            log(f"Cloudflare Tunnel sẵn sàng: {tunnel_url}")
+                            if apps_url and bridge_key and "YOUR_DEPLOYMENT_ID" not in apps_url:
+                                try:
+                                    res = post_to_apps_script(
+                                        apps_url,
+                                        {
+                                            "action": "bridge_register_tunnel",
+                                            "bridgeKey": bridge_key,
+                                            "tunnelUrl": tunnel_url,
+                                            "remoteToken": remote_token,
+                                        },
+                                    )
+                                    log(f"Đăng ký Cloudflare Tunnel -> Apps Script: {res}")
+                                    registered = True
+                                except Exception as exc:
+                                    log(f"Lỗi đăng ký Tunnel -> Apps Script: {exc}")
+                proc.wait()
+            except Exception as exc:
+                log(f"Lỗi Cloudflare Tunnel: {exc}")
+            finally:
+                holder["proc"] = None
+            time.sleep(5)
+
+    threading.Thread(target=_runner, daemon=True, name="CloudflareTunnel").start()
+    return holder
 
 
 def main() -> int:
@@ -2196,14 +2304,16 @@ def main() -> int:
 
     if args.serve:
         port = int(config.get("local_server_port", 8788))
-        cdp_port_cfg = int(config.get("telemetry_cdp_port", 9223))
-        if get_cdp_tabs(cdp_port_cfg):
-            dedupe_all_portals(cdp_port_cfg)
+        remote_token = str(config.get("remote_bridge_token") or "").strip()
+        if not remote_token:
+            remote_token = secrets.token_hex(24)
+            config["remote_bridge_token"] = remote_token
+            save_json(args.config, config)
 
         def _periodic_loop() -> None:
             mail_sec = mail_mins * 60
             log(f"Luồng đồng bộ nền đã bật: Mail BQD mỗi {mail_mins} phút (Tồn kho BCSX & Xe chờ nạp tức thì khi mở app, KHÔNG tự ghi Google Sheets).")
-            # Làm nóng cục bộ (tab QLGH, cookie NMBP, cache BCSX) — 0 lượt ghi Google Sheets
+            # Làm nóng cục bộ (cookie NMBP/QLGH, cache BCSX) — 0 lượt ghi Google Sheets
             time.sleep(1.0)
             try:
                 run_sync_cycle(config, args.state, dry_run=False, skip_outlook=True, push_sheets=False)
@@ -2217,14 +2327,22 @@ def main() -> int:
                     log(f"Lỗi đồng bộ Mail BQD định kỳ: {exc}")
 
         threading.Thread(target=_periodic_loop, daemon=True, name="PeriodicSync").start()
+        tunnel_holder = start_cloudflare_tunnel_loop(config, port, remote_token)
 
         socketserver.TCPServer.allow_reuse_address = True
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.config, args.state))
-        log(f"Local bridge API đang lắng nghe tại http://127.0.0.1:{port} (CDP port {config.get('telemetry_cdp_port', 9222)})")
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.config, args.state, remote_token))
+        log(f"Local bridge API đang lắng nghe tại http://127.0.0.1:{port} (Zero-Chrome mode)")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             server.server_close()
+        finally:
+            t_proc = tunnel_holder.get("proc")
+            if t_proc is not None:
+                try:
+                    t_proc.terminate()
+                except Exception:
+                    pass
         return 0
 
     if args.daemon and not args.once:

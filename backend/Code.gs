@@ -115,6 +115,12 @@ function doPost(e) {
       return jsonResponse_(handleBridgeSyncTelemetry_(payload));
     }
 
+    if (action === 'bridge_register_tunnel') {
+      const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
+      if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
+      return jsonResponse_(handleBridgeRegisterTunnel_(payload));
+    }
+
     // Mọi endpoint đọc/ghi của người dùng đều bắt buộc token phiên hợp lệ
     const session = requireSession_(payload.token);
     if (!session.ok) return jsonResponse_(session);
@@ -520,6 +526,10 @@ function handleBootstrap_(user) {
     skills: skills,
     chatSessions: chatSessions,
     telemetry: telemetry,
+    remoteBridge: {
+      url: props.getProperty('REMOTE_BRIDGE_URL') || '',
+      token: props.getProperty('REMOTE_BRIDGE_TOKEN') || ''
+    },
     meta: {
       serverTime: new Date().toISOString(),
       timezone: Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh',
@@ -759,6 +769,21 @@ function handleBridgeSyncZFiles_(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleBridgeRegisterTunnel_(payload) {
+  const tunnelUrl = String(payload.tunnelUrl || '').trim().replace(/\/+$/, '');
+  const remoteToken = String(payload.remoteToken || '').trim();
+  if (!tunnelUrl || !/^https:\/\/[a-z0-9.-]+/i.test(tunnelUrl)) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'tunnelUrl không hợp lệ.' };
+  }
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('REMOTE_BRIDGE_URL', tunnelUrl);
+  if (remoteToken) {
+    props.setProperty('REMOTE_BRIDGE_TOKEN', remoteToken);
+  }
+  appendSyncLog_('bridge', 'ok', 'Cập nhật Cloudflare Tunnel: ' + tunnelUrl);
+  return { ok: true, tunnelUrl: tunnelUrl };
 }
 
 function handleBridgeSyncTelemetry_(payload) {

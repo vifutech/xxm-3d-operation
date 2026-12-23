@@ -13,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261222i';
+} from './api.js?v=20261223a';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -33,7 +33,7 @@ import {
   initVicemLogos,
   isTaskOverdue,
   refreshIcons
-} from './config.js?v=20261222i';
+} from './config.js?v=20261223a';
 import {
   initKanbanBindings,
   moveTaskWithSync,
@@ -41,7 +41,7 @@ import {
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261222i';
+} from './kanban.js?v=20261223a';
 import { VicemScene3D } from './scene3d.js';
 import {
   clearSession,
@@ -442,9 +442,13 @@ async function openPortalConnectModal(preserveWorkBanner = false) {
     }
     if (banner) {
       banner.className = `portal-bridge-banner ${bridgeOnline ? 'is-online' : 'is-offline'}`;
-      banner.innerHTML = bridgeOnline
-        ? `<span><strong>Cầu nối máy trạm đang bật</strong> (${h.headless ? 'Trình duyệt ẩn' : 'CDP'} cổng ${escapeHtml(h.cdpPort)})</span><span class="status-pill status-fresh">Sẵn sàng</span>`
-        : `<span>Chưa kết nối được cầu nối cục bộ.</span><span class="status-pill status-stale">Chờ cầu nối</span>`;
+      if (bridgeOnline) {
+        banner.innerHTML = h.remote
+          ? `<span><strong>Kết nối từ xa qua Cloudflare Tunnel</strong> (Đọc trực tiếp máy trạm LM35.3)</span><span class="status-pill status-fresh">Sẵn sàng</span>`
+          : `<span><strong>Cầu nối máy trạm đang bật</strong> (Cục bộ 127.0.0.1:8788 • 0% Chrome)</span><span class="status-pill status-fresh">Sẵn sàng</span>`;
+      } else {
+        banner.innerHTML = `<span>Chưa kết nối được cầu nối cục bộ.</span><span class="status-pill status-stale">Chờ cầu nối</span>`;
+      }
     }
   } catch {
     if (banner) {
@@ -926,6 +930,7 @@ async function enterAppAndLoadData() {
   if (Array.isArray(data.skills) && data.skills.length > 0) saveAiSkills(data.skills);
   if (Array.isArray(data.chatSessions) && data.chatSessions.length > 0) saveChatSessions(data.chatSessions);
   if (data.meta) state.meta = data.meta;
+  if (data.remoteBridge) state.remoteBridge = data.remoteBridge;
   if (data.user) state.user = data.user;
 
   scene3d.setNodes(state.nodes);
@@ -934,6 +939,11 @@ async function enterAppAndLoadData() {
 
   if (clockTimer) clearInterval(clockTimer);
   clockTimer = setInterval(renderShiftAndCoreHud, 15000);
+
+  // Nếu mở từ điện thoại/máy ngoài (lúc cầu nối cục bộ không có), thử gọi lại qua Cloudflare Tunnel vừa nhận từ bootstrap
+  if (!bootLiveTelemetryReady && state.remoteBridge?.url && state.remoteBridge?.token) {
+    refreshLiveQueuesOnBoot();
+  }
 }
 
 function showAuthError(msg) {

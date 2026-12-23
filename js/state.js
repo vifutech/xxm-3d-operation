@@ -35,6 +35,10 @@ export const state = {
     geminiConfigured: false,
     shift3MailDefaults: { to: '', cc: '' }
   },
+  remoteBridge: {
+    url: '',
+    token: ''
+  },
 
   selectedNodeId: null,
   kanbanFilterNode: 'all',
