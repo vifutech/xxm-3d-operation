@@ -1161,13 +1161,24 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     clk_ht1 = 0
     clk_ban = 0
     tb_rows: List[Dict[str, Any]] = []
+    nmbp_active: List[Dict[str, Any]] = []
     for r in rows:
-        item = str(r.get("itemName") or "").upper()
+        item_raw = str(r.get("itemName") or "").strip()
+        item = item_raw.upper()
+        cust_raw = str(r.get("customerNames") or "").strip()
         m_veh = re.match(r"^\s*(\d+)\s*/\s*(\d+)\s*$", str(r.get("numberVehicle") or ""))
         called, reg = (int(m_veh.group(1)), int(m_veh.group(2))) if m_veh else (0, 0)
         wait = max(0, reg - called)
+        if item_raw and (reg > 0 or called > 0) and len(nmbp_active) < 15:
+            nmbp_active.append({
+                "item": item_raw[:70],
+                "customers": cust_raw[:80],
+                "called": called,
+                "reg": reg,
+                "wait": wait,
+            })
         if "CLINKER" in item:
-            cust = str(r.get("customerNames") or "").upper()
+            cust = cust_raw.upper()
             codes = r.get("customerCodes") if isinstance(r.get("customerCodes"), list) else []
             if "VICEM HÀ TIÊN" in cust or "0301446422" in codes:
                 clk_ht1 += wait
@@ -1224,6 +1235,7 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     q["xeChoTroBay"] = tb_wait
     q["troBayByNpp"] = tb_by_npp
     q["troBayDetail"] = " • ".join(f"{x['name']}: {x['canLan1']}/{x['daXepLuot']}" for x in tb_by_npp) if tb_by_npp else "Không có xe chờ"
+    q["_extraNmbp"] = {"nmbpActive": nmbp_active}
     err_note = f" (lỗi {detail_errors} NPP)" if detail_errors else ""
     portal_info["status"] = "ok"
     portal_info["note"] = f"Đọc {len(rows)} dòng • Tro bay {tb_wait} xe{err_note}"
@@ -1453,6 +1465,9 @@ def collect_qlgh_telemetry(
 
             if vkey not in vehicles:
                 vehicles[vkey] = {
+                    "plate": str(ln.get("plate") or vkey.split("|")[1] if "|" in vkey else vkey).strip(),
+                    "customer": str(ln.get("customer") or "").strip(),
+                    "product": str(ln.get("product") or "").strip(),
                     "status": st_raw,
                     "water": water,
                     "bulk": bulk,
@@ -1470,6 +1485,10 @@ def collect_qlgh_telemetry(
                 v["bulk"] = v["bulk"] or bulk
                 v["suspect"] = v["suspect"] or suspect
                 v["hasBay"] = v["hasBay"] or has_bay
+                if not v["customer"] and ln.get("customer"):
+                    v["customer"] = str(ln.get("customer")).strip()
+                if not v["product"] and ln.get("product"):
+                    v["product"] = str(ln.get("product")).strip()
                 if v["wbIn"] is None and wb_in is not None:
                     v["wbIn"] = wb_in
                 if call_dt is not None and (v["call"] is None or call_dt > v["call"]):
@@ -1549,6 +1568,37 @@ def collect_qlgh_telemetry(
         q["xiMangStageDetail"] = " • ".join(stage_parts)
         q["xiMangDetail"] = f"Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)}" if plant_cnt > 0 else "Không có xe trong nhà máy"
 
+        # Trích xuất thêm dữ liệu mở rộng từ JSON GET_YARD (0ms thêm) cho trợ lý ảo
+        stage_label_map = {
+            "PRINTED": "Chờ cân ra",
+            "PRINTING": "Đang nhận",
+            "RECEIVING": "Bãi chờ",
+            "GATE": "Chờ cân vào",
+        }
+        top_wait_rows = []
+        for v in plant_vehs:
+            wm = round(max(0.0, (now_dt - v["wbIn"]).total_seconds() / 60.0)) if v["wbIn"] is not None else 0
+            st_vi = stage_label_map.get(v["status"], v["status"])
+            if v["status"] == "RECEIVING" and v["wbIn"] is not None and v["call"] is not None and v["call"] >= v["wbIn"] and not v["bulk"] and not v["suspect"]:
+                st_vi = "Đã gọi vào máng"
+            top_wait_rows.append({
+                "plate": v.get("plate", ""),
+                "customer": (v.get("customer") or "")[:45],
+                "product": (v.get("product") or "")[:36],
+                "tons": round(float(v.get("tons") or 0), 1),
+                "bulk": bool(v.get("bulk")),
+                "stage": st_vi,
+                "waitMin": wm,
+            })
+        top_wait_rows.sort(key=lambda x: -x["waitMin"])
+        q["_extraQlgh"] = {
+            "qlghTonsToday": round(float(data.get("tonsToday") or 0), 1),
+            "qlghTonsBao": round(float(data.get("tonsTodayBao") or 0), 1),
+            "qlghTonsXa": round(float(data.get("tonsTodayXa") or 0), 1),
+            "qlghActiveBays": len(data.get("bays") or []) if isinstance(data.get("bays"), list) else 0,
+            "qlghTopWaiting": top_wait_rows[:10],
+        }
+
         snap_lbl = snap_dt.strftime("%H:%M") if snap_dt else "--:--"
         portal_info["status"] = "ok"
         portal_info["note"] = f"Tải lúc {now_dt.strftime('%H:%M:%S')} · dữ liệu {snap_lbl} (HTTP API)"
@@ -1596,6 +1646,10 @@ def collect_all_telemetry(
                     qlgh_info, q_qlgh = fb_info, fb_q
                     qlgh_info["note"] = f"{qlgh_info.get('note', '')} • Cốc Cốc {fb_port}".strip(" •")
 
+    extra_nmbp = q_nmbp.pop("_extraNmbp", {}) if isinstance(q_nmbp, dict) else {}
+    extra_qlgh = q_qlgh.pop("_extraQlgh", {}) if isinstance(q_qlgh, dict) else {}
+    extra = {**extra_nmbp, **extra_qlgh}
+
     queues = {**q_nmbp, **q_qlgh}
     synced_at = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
     mode_tag = " [queues]" if queues_only else ""
@@ -1616,6 +1670,7 @@ def collect_all_telemetry(
         },
         "inventory": inv,
         "queues": queues,
+        "extra": extra,
     }
 
 
@@ -2062,6 +2117,17 @@ def run_sync_cycle(
                 elif cur_q.get(k) not in (None, ""):
                     merged_q[k] = cur_q.get(k)
             telemetry["queues"] = merged_q
+
+            prev_extra = prev_t.get("extra") if isinstance(prev_t.get("extra"), dict) else {}
+            cur_extra = telemetry.get("extra") if isinstance(telemetry.get("extra"), dict) else {}
+            merged_extra: Dict[str, Any] = dict(prev_extra)
+            if nmbp_ok and "nmbpActive" in cur_extra:
+                merged_extra["nmbpActive"] = cur_extra["nmbpActive"]
+            if qlgh_ok:
+                for ek in ("qlghTonsToday", "qlghTonsBao", "qlghTonsXa", "qlghActiveBays", "qlghTopWaiting"):
+                    if ek in cur_extra:
+                        merged_extra[ek] = cur_extra[ek]
+            telemetry["extra"] = merged_extra
 
             state["last_telemetry_sync"] = dt.datetime.now().isoformat()
             state["last_telemetry"] = telemetry

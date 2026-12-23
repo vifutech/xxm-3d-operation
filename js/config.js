@@ -14,10 +14,9 @@ export const STORAGE_KEYS = {
 };
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
-  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
-  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Mặc định)' },
+  { id: 'gemini-4-helium', label: 'Gemini 4 Helium (Nhanh)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Tiết kiệm)' }
 ];
 
 export const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8788';
@@ -301,6 +300,32 @@ export function initVicemLogos() {
       if (img.naturalWidth > 0) onLoad();
       else onFail();
     }
+  });
+}
+
+export function sourceLabelVi(source) {
+  switch (String(source || '').toLowerCase()) {
+    case 'zalo': return 'Zalo';
+    case 'mail':
+    case 'outlook': return 'Mail';
+    case 'periodic': return 'Định kỳ';
+    case 'direct': return 'Trực tiếp';
+    default: return '';
+  }
+}
+
+export function sortTasksOrdered(list) {
+  const rank = { todo: 0, in_progress: 1, done: 2 };
+  const tsOf = (t) => {
+    const raw = (t && (t.createdAt || t.updatedAt)) || '';
+    const ms = raw ? Date.parse(raw) : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  return (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+    const ra = rank[a.status] ?? 9;
+    const rb = rank[b.status] ?? 9;
+    if (ra !== rb) return ra - rb;
+    return tsOf(b) - tsOf(a);
   });
 }
 

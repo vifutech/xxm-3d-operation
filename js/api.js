@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223d';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223e';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -106,9 +106,10 @@ export async function apiUpsertTask(task) {
         status: task.status || 'todo',
         priority: task.priority || 'medium',
         dueDate: task.dueDate || '',
-        source: task.source || 'manual',
+        source: task.source || '',
         sourceRef: task.sourceRef || '',
         assignee: task.assignee || '',
+        assigner: task.assigner || '',
         shift: task.shift || '',
         createdAt: task.createdAt || now,
         updatedAt: now,

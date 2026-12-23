@@ -2,8 +2,8 @@
  * XXM 3D OPERATION — 3-Column Drag & Drop Kanban + Visual Date Picker
  */
 
-import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js?v=20261223d';
-import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatErrorVi, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons } from './config.js?v=20261223d';
+import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js?v=20261223e';
+import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatErrorVi, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons, sortTasksOrdered, sourceLabelVi } from './config.js?v=20261223e';
 import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
@@ -304,7 +304,7 @@ export function renderKanbanBoard(onMoveToast) {
   const filtered = state.tasks.filter(matchesFilters);
 
   board.innerHTML = KANBAN_COLUMNS.map((col, colIdx) => {
-    const colTasks = filtered.filter((t) => t.status === col.id);
+    const colTasks = sortTasksOrdered(filtered.filter((t) => t.status === col.id));
     const cardsHtml = colTasks.map((t) => {
       const node = getNodeById(t.nodeId);
       const overdue = isTaskOverdue(t);
@@ -314,7 +314,8 @@ export function renderKanbanBoard(onMoveToast) {
 
       const showNodeTag = state.kanbanFilterNode === 'all' && node;
       const showPriorityTag = t.priority === 'high' || t.priority === 'low';
-      const showSourceTag = isMailSource(t.source) || t.source === 'zalo';
+      const srcLbl = sourceLabelVi(t.source);
+      const isMail = isMailSource(t.source);
 
       return `
         <article class="task-card ${statusClass} ${overdue ? 'is-overdue' : ''}" draggable="true" data-task-id="${escapeHtml(t.id)}">
@@ -324,8 +325,9 @@ export function renderKanbanBoard(onMoveToast) {
             <div class="task-card-tags">
               ${showNodeTag ? `<span class="tag">${escapeHtml(node.shortName || node.name)}</span>` : ''}
               ${showPriorityTag ? `<span class="tag tag-${escapeHtml(t.priority)}">${priorityLabel(t.priority)}</span>` : ''}
-              ${showSourceTag ? (isMailSource(t.source) ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : `<span class="tag">Zalo</span>`) : ''}
-              ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}" title="${escapeHtml(aiActionLabel(t.aiAction))}">${t.aiStatus === 'running' ? '⚡ ' : ''}${escapeHtml(t.aiAgent)}</span>` : ''}
+              ${isMail ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : (srcLbl ? `<span class="tag">${escapeHtml(srcLbl)}</span>` : '')}
+              ${t.assigner && !isMail ? `<span class="tag">Giao: ${escapeHtml(t.assigner)}</span>` : ''}
+              ${t.assignee ? `<span class="tag tag-ai">${escapeHtml(t.assignee)}</span>` : ''}
               ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : (t.dueDate ? `<span class="tag">${escapeHtml(formatDueDisplay(t.dueDate, true))}</span>` : '')}
             </div>
             <div class="task-card-actions" style="gap:4px">
@@ -335,9 +337,6 @@ export function renderKanbanBoard(onMoveToast) {
               <button type="button" class="task-icon-btn js-delete-task" data-task-id="${escapeHtml(t.id)}" title="Xóa công việc">
                 <i data-lucide="trash-2" class="ic-red"></i>
               </button>
-              ${t.aiResult ? `<button type="button" class="task-icon-btn js-view-ai-result" data-task-id="${escapeHtml(t.id)}" title="Xem kết quả AI">
-                <i data-lucide="sparkles" class="ic-purple"></i>
-              </button>` : ''}
               ${prevCol ? `<button type="button" class="task-icon-btn js-move-task" data-task-id="${escapeHtml(t.id)}" data-target-status="${prevCol}" title="Chuyển về cột trước">
                 <i data-lucide="arrow-left"></i>
               </button>` : ''}
@@ -466,27 +465,20 @@ export async function moveTaskWithSync(taskId, newStatus, notify) {
   } catch (err) {
     task.status = oldStatus;
     emit('tasks');
-    if (notify) notify(`Lỗi đồng bộ: ${err.message}`, 'error');
-    return;
+    if (notify) notify(`Lỗi đồng bộ: ${formatErrorVi(err)}`, 'error');
   }
+}
 
-  // Khi kéo thẻ có gán AI sang cột "Đang thực hiện" -> AI tự động thực thi
-  if (newStatus === 'in_progress' && task.aiAgent && task.aiStatus !== 'running' && typeof aiTriggerHandler === 'function') {
-    task.aiStatus = 'running';
-    emit('tasks');
-    if (notify) notify(`${task.aiAgent} đang tự thực hiện "${task.title}"...`, 'info');
-    try {
-      const res = await aiTriggerHandler(task);
-      task.aiStatus = res && res.ok ? 'completed' : 'error';
-      task.aiResult = (res && res.output) || '';
-      task.updatedAt = new Date().toISOString();
-      await apiUpsertTask(task);
-    } catch (err) {
-      task.aiStatus = 'error';
-      task.aiResult = err.message;
-    } finally {
-      emit('tasks');
-    }
+export function updateAssignerSuggestions(nodeId) {
+  const listEl = document.getElementById('task-assigner-list');
+  const inputEl = document.getElementById('task-assigner');
+  const isBqd = nodeId === 'ban-quan-doc';
+  const options = isBqd ? ['Anh Vũ', 'Anh Hưng', 'Thành Phụng'] : ['Trưởng ca'];
+  if (listEl) {
+    listEl.innerHTML = options.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+  }
+  if (inputEl) {
+    inputEl.placeholder = isBqd ? 'Chọn Anh Vũ, Anh Hưng, Thành Phụng...' : 'Chọn Trưởng ca hoặc nhập tên...';
   }
 }
 
@@ -521,7 +513,7 @@ export function openTaskModal(task = null, defaultNodeId = null, lockNode = fals
 
   // Khi thêm việc ngay trong 1 cụm cụ thể -> ẩn ô chọn cụm và hiểu mặc định cụm đó
   if (nodeField) nodeField.classList.toggle('hidden', shouldLock);
-  if (nodeStatusRow) nodeStatusRow.style.gridTemplateColumns = shouldLock ? '1fr' : '';
+  if (nodeStatusRow) nodeStatusRow.style.gridTemplateColumns = '';
   if (lockedBadge) {
     if (shouldLock) {
       const node = getNodeById(targetNodeId);
@@ -535,6 +527,8 @@ export function openTaskModal(task = null, defaultNodeId = null, lockNode = fals
       lockedBadge.classList.add('hidden');
     }
   }
+
+  updateAssignerSuggestions(targetNodeId);
 
   const dueRaw = task ? (task.dueDate || '') : '';
   const dueParts = parseDueParts(dueRaw);
@@ -550,18 +544,13 @@ export function openTaskModal(task = null, defaultNodeId = null, lockNode = fals
   }
   calPop?.classList.add('hidden');
 
-  const srcVal = task ? (isMailSource(task.source) ? 'mail' : (task.source || 'manual')) : 'zalo';
+  const srcRaw = task ? String(task.source || '').toLowerCase() : '';
+  const srcVal = isMailSource(srcRaw) ? 'mail' : (['zalo', 'periodic', 'direct'].includes(srcRaw) ? srcRaw : '');
   document.getElementById('task-source').value = srcVal;
+  const assignerEl = document.getElementById('task-assigner');
+  if (assignerEl) assignerEl.value = task ? (task.assigner || '') : '';
   document.getElementById('task-assignee').value = task ? (task.assignee || '') : '';
   document.getElementById('task-desc').value = task ? (task.description || '') : '';
-
-  const aiEnabledEl = document.getElementById('task-ai-enabled');
-  const aiOptsEl = document.getElementById('task-ai-options');
-  const hasAi = Boolean(task && task.aiAgent);
-  if (aiEnabledEl) aiEnabledEl.checked = hasAi;
-  if (aiOptsEl) aiOptsEl.classList.toggle('hidden', !hasAi);
-  document.getElementById('task-ai-agent').value = (task && task.aiAgent) || 'Antigravity';
-  document.getElementById('task-ai-action').value = (task && task.aiAction) || (state.aiSkills[0]?.id || 'shift_report_mail');
 
   if (titleEl) titleEl.textContent = task ? 'Chỉnh sửa công việc' : 'Thêm công việc mới';
   if (delBtn) delBtn.classList.toggle('hidden', !task);
@@ -576,8 +565,8 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
   aiViewResultHandler = onViewAiResult || null;
   deleteRequestHandler = onRequestDelete || null;
 
-  document.getElementById('task-ai-enabled')?.addEventListener('change', (e) => {
-    document.getElementById('task-ai-options')?.classList.toggle('hidden', !e.target.checked);
+  document.getElementById('task-node')?.addEventListener('change', (e) => {
+    updateAssignerSuggestions(e.target.value);
   });
 
   document.getElementById('kanban-node-filter')?.addEventListener('change', (e) => {
@@ -702,7 +691,6 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
     const saveBtn = document.getElementById('task-save-btn');
     const id = document.getElementById('task-id').value.trim();
     const existing = id ? state.tasks.find((t) => t.id === id) : null;
-    const aiEnabled = Boolean(document.getElementById('task-ai-enabled')?.checked);
     const payload = {
       id: id || undefined,
       title: document.getElementById('task-title').value.trim(),
@@ -711,12 +699,15 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
       priority: document.getElementById('task-priority').value,
       dueDate: document.getElementById('task-due').value,
       source: document.getElementById('task-source').value,
-      assignee: document.getElementById('task-assignee').value.trim(),
+      assigner: (document.getElementById('task-assigner')?.value || '').trim(),
+      assignee: (document.getElementById('task-assignee')?.value || '').trim(),
       description: document.getElementById('task-desc').value.trim(),
-      aiAgent: aiEnabled ? document.getElementById('task-ai-agent').value : '',
-      aiAction: aiEnabled ? document.getElementById('task-ai-action').value : '',
-      aiStatus: aiEnabled ? ((existing && existing.aiStatus) || 'idle') : '',
-      aiResult: aiEnabled ? ((existing && existing.aiResult) || '') : ''
+      shift: existing ? (existing.shift || '') : '',
+      sourceRef: existing ? (existing.sourceRef || '') : '',
+      aiAgent: '',
+      aiAction: '',
+      aiStatus: '',
+      aiResult: ''
     };
 
     if (!payload.title) return;
@@ -732,7 +723,7 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
       closeModal('task-modal');
       notify(id ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.');
     } catch (err) {
-      notify(`Không lưu được: ${err.message}`, 'error');
+      notify(`Không lưu được: ${formatErrorVi(err)}`, 'error');
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }

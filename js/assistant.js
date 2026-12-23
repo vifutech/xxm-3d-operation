@@ -1,30 +1,31 @@
 /**
- * XXM 3D OPERATION — Trợ lý ảo Elon Musk (Gemini Pro + Bảng chờ Antigravity)
- * - Tự động đồng bộ danh sách mô hình Gemini khả dụng từ tài khoản API đã cấu hình.
- * - Giao diện gọn sạch (đã loại bỏ các tác vụ gợi ý & chú thích thừa).
- * - Hỗ trợ chuyển tiếp tin nhắn/yêu cầu sang Bảng chờ Antigravity (đồng bộ Google Sheets + Kanban).
- * - Thông báo lỗi hoàn toàn bằng tiếng Việt.
+ * XXM 3D OPERATION — Trợ lý ảo Elon Musk (Gemini Free thuần chat)
+ * - Chỉ giữ các mô hình Gemini Free chạy ổn định 200 OK (Hydrogen / Helium / 3.5 Flash-Lite).
+ * - Tự động đọc toàn bộ dữ liệu sống của app: Ca trực, Công việc Kanban, Tồn kho BCSX,
+ *   Xe chờ & dữ liệu mở rộng từ NMBP / QLGH, kèm kiến thức máy nghiền Loesche LM 53.3+3.
  */
 
 import {
   apiAskGemini,
   apiConfirmShift3Draft,
   apiDeleteChatSession,
-  apiListGeminiModels,
-  apiMoveTask,
-  apiSaveChatSession,
-  apiUpsertTask
-} from './api.js?v=20261223d';
+  apiSaveChatSession
+} from './api.js?v=20261223e';
 import {
   GEMINI_MODELS,
   escapeHtml,
+  formatClock,
   formatDateVn,
+  formatDueDisplay,
   formatErrorVi,
   getCurrentShiftInfo,
   getTodayIso,
-  refreshIcons
-} from './config.js?v=20261223d';
-import { emit, getNodeById, getSkillById, saveChatSessions, saveGeminiModel, state } from './state.js';
+  isTaskOverdue,
+  refreshIcons,
+  sortTasksOrdered,
+  sourceLabelVi
+} from './config.js?v=20261223e';
+import { getNodeById, saveChatSessions, saveGeminiModel, state } from './state.js';
 
 const ragState = {
   loaded: false,
@@ -32,12 +33,8 @@ const ragState = {
   incidents: [],
   lastDraftText: '',
   activeSessionId: null,
-  activeTab: 'chat',
   messages: []
 };
-
-let deleteTaskHandler = null;
-let editTaskHandler = null;
 
 function createSessionId() {
   return `CHT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
@@ -74,9 +71,7 @@ export function syncGeminiModelsUi(models = null) {
 function syncActiveSessionToStore() {
   if (!ragState.activeSessionId || ragState.messages.length === 0) return null;
   const firstUser = ragState.messages.find((m) => m.role === 'user');
-  const title = firstUser
-    ? firstUser.text.replace(/^\[Tự động từ Kanban\]\s*/i, '').slice(0, 48)
-    : 'Hội thoại mới';
+  const title = firstUser ? firstUser.text.slice(0, 48) : 'Hội thoại mới';
   const sessionObj = {
     id: ragState.activeSessionId,
     title,
@@ -146,7 +141,6 @@ export function renderHistoryList(notify = null) {
   listEl.querySelectorAll('[data-load-chat]').forEach((item) => {
     item.addEventListener('click', (ev) => {
       if (ev.target.closest('.js-del-chat')) return;
-      switchAssistantTab('chat');
       loadConversation(item.getAttribute('data-load-chat'));
     });
   });
@@ -188,13 +182,99 @@ async function ensureRagLoaded() {
     }
     ragState.loaded = true;
   } catch {
-    // Bỏ qua nếu không tải được ngữ cảnh phụ
+    // Bỏ qua nếu không tải được tài liệu tĩnh
   }
+}
+
+function fmtN(v, digits = 0) {
+  if (v === null || v === undefined || v === '' || Number.isNaN(Number(v))) return '--';
+  return Number(v).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  });
+}
+
+function buildLiveAppContext() {
+  const now = new Date();
+  const shift = getCurrentShiftInfo(now, state.shifts);
+  const parts = [];
+
+  parts.push(`### CA TRỰC HIỆN TẠI\n- Ngày ${formatDateVn(now)} ${formatClock(now)} • ${shift.name} (${shift.range})`);
+
+  // Công việc Kanban
+  const tasks = sortTasksOrdered(state.tasks || []);
+  const todo = tasks.filter((t) => t.status === 'todo');
+  const prog = tasks.filter((t) => t.status === 'in_progress');
+  const done = tasks.filter((t) => t.status === 'done');
+  const overdue = tasks.filter((t) => isTaskOverdue(t));
+
+  const taskLines = [
+    `### CÔNG VIỆC KANBAN (${tasks.length} tổng | ${todo.length} chưa làm | ${prog.length} đang làm | ${done.length} hoàn thành | ${overdue.length} quá hạn)`
+  ];
+  const openTasks = [...todo, ...prog].slice(0, 22);
+  if (openTasks.length === 0) {
+    taskLines.push('- Không còn công việc đang mở.');
+  } else {
+    openTasks.forEach((t) => {
+      const node = getNodeById(t.nodeId);
+      const stLbl = t.status === 'in_progress' ? 'Đang làm' : 'Chưa làm';
+      const meta = [
+        node ? (node.shortName || node.name) : '',
+        stLbl,
+        isTaskOverdue(t) ? 'QUÁ HẠN' : '',
+        t.assigner ? `Giao: ${t.assigner}` : '',
+        t.assignee ? `Nhận: ${t.assignee}` : '',
+        sourceLabelVi(t.source),
+        t.dueDate ? `Hạn: ${formatDueDisplay(t.dueDate, true)}` : ''
+      ].filter(Boolean).join(' | ');
+      taskLines.push(`- ${t.title} [${meta}]`);
+    });
+  }
+  parts.push(taskLines.join('\n'));
+
+  // Tồn kho & Xe chờ (BCSX / NMBP / QLGH)
+  const tel = state.telemetry || {};
+  const inv = tel.inventory || {};
+  const q = tel.queues || {};
+  const extra = tel.extra || {};
+
+  const invLines = [
+    `### TỒN KHO & XE CHỜ (BCSX ngày ${tel.reportDate || '--'} • đồng bộ ${tel.syncedAt || '--'})`,
+    `- Tồn Clinker: ${fmtN(inv.clinkerTonCuoi, 3)} t`,
+    `- Tồn cuối Xi măng: Tổng ${fmtN(inv.xmTongTonCuoi, 3)} t (PCB40: ${fmtN(inv.xmPcb40TonCuoi, 3)} t | XCN: ${fmtN(inv.xmXcnTonCuoi, 3)} t | C150: ${fmtN(inv.xmC150TonCuoi, 3)} t)`,
+    `- Xe chờ Tro bay (NMBP): ${fmtN(q.xeChoTroBay)} xe (${q.troBayDetail || 'Không có'})`,
+    `- Xe chờ nhận Clinker (NMBP): ${fmtN(q.xeChoClinker)} xe (${q.clinkerDetail || '--'})`,
+    `- Xe nhận Xi măng trong NM (QLGH): ${fmtN(q.xeChoXiMang)} xe (${q.xiMangDetail || '--'})${q.xiMangStageDetail ? ` | Phân bổ: ${q.xiMangStageDetail}` : ''}${q.xiMangChoTB ? ` | Chờ TB: ${q.xiMangChoTB}` : ''}`
+  ];
+  parts.push(invLines.join('\n'));
+
+  // Dữ liệu mở rộng từ các trang đã đăng nhập (QLGH & NMBP)
+  const extLines = [];
+  if (extra.qlghTonsToday !== undefined && extra.qlghTonsToday !== null) {
+    extLines.push(`- Sản lượng xi măng đã nhận hôm nay (QLGH): ${fmtN(extra.qlghTonsToday, 1)} t (Bao: ${fmtN(extra.qlghTonsBao, 1)} t | Xá: ${fmtN(extra.qlghTonsXa, 1)} t | Số cầu/máng: ${fmtN(extra.qlghActiveBays)})`);
+  }
+  if (Array.isArray(extra.qlghTopWaiting) && extra.qlghTopWaiting.length > 0) {
+    extLines.push('- Danh sách xe xi măng trong nhà máy lâu nhất (QLGH):');
+    extra.qlghTopWaiting.slice(0, 8).forEach((v) => {
+      extLines.push(`  * ${v.plate} | ${v.customer || '--'} | ${v.product || '--'} | ${fmtN(v.tons, 1)} t (${v.bulk ? 'Xá' : 'Bao'}) | ${v.stage} | chờ ${v.waitMin} phút`);
+    });
+  }
+  if (Array.isArray(extra.nmbpActive) && extra.nmbpActive.length > 0) {
+    extLines.push('- Các mặt hàng đang xếp tài trên NMBP (đã gọi/đăng ký):');
+    extra.nmbpActive.slice(0, 12).forEach((r) => {
+      extLines.push(`  * ${r.item}: ${r.called}/${r.reg} (chờ ${r.wait} xe)${r.customers ? ` — ${r.customers}` : ''}`);
+    });
+  }
+  if (extLines.length > 0) {
+    parts.push(`### DỮ LIỆU MỞ RỘNG TỪ CÁC TRANG ĐÃ KẾT NỐI\n${extLines.join('\n')}`);
+  }
+
+  return parts.join('\n\n');
 }
 
 async function assembleContext() {
   await ensureRagLoaded();
-  const parts = [];
+  const parts = [buildLiveAppContext()];
   if (ragState.snapshotText) parts.push(ragState.snapshotText.trim());
   const recent = ragState.incidents.slice(-5);
   if (recent.length > 0) {
@@ -206,205 +286,25 @@ async function assembleContext() {
   return parts.join('\n\n');
 }
 
-function getAntigravityTasks() {
-  const rank = { in_progress: 0, todo: 1, done: 2 };
-  return (state.tasks || [])
-    .filter((t) => String(t.aiAgent || '').toLowerCase() === 'antigravity')
-    .sort((a, b) => {
-      const ra = rank[a.status] ?? 9;
-      const rb = rank[b.status] ?? 9;
-      if (ra !== rb) return ra - rb;
-      return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
-    });
-}
-
-function updateAgQueueBadge() {
-  const badge = document.getElementById('ag-queue-badge');
-  if (!badge) return;
-  const openCount = getAntigravityTasks().filter((t) => t.status !== 'done').length;
-  badge.textContent = String(openCount);
-  badge.classList.toggle('hidden', openCount <= 0);
-}
-
-function populateAgNodeSelect() {
-  const sel = document.getElementById('ag-queue-node');
-  if (!sel) return;
-  const prev = sel.value;
-  sel.innerHTML = (state.nodes || [])
-    .map((n) => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.shortName || n.name)}</option>`)
-    .join('');
-  if (prev && state.nodes.some((n) => n.id === prev)) sel.value = prev;
-}
-
-export function renderAntigravityQueue(notify = null) {
-  updateAgQueueBadge();
-  populateAgNodeSelect();
-  const listEl = document.getElementById('ag-queue-list');
-  if (!listEl) return;
-
-  const items = getAntigravityTasks();
-  if (items.length === 0) {
-    listEl.innerHTML = `<div class="ag-queue-empty">Chưa có công việc nào trong bảng chờ Antigravity.</div>`;
-    return;
-  }
-
-  listEl.innerHTML = items.map((t) => {
-    const node = getNodeById(t.nodeId);
-    const isDone = t.status === 'done';
-    const isRunning = t.status === 'in_progress' || t.aiStatus === 'running';
-    const badgeCls = isDone ? 'is-done' : (isRunning ? 'is-running' : 'is-queued');
-    const badgeText = isDone ? 'Hoàn thành' : (isRunning ? 'Đang xử lý' : 'Chờ Antigravity');
-    return `
-      <div class="ag-queue-item glass-fx ${isDone ? 'is-done' : (isRunning ? 'is-progress' : 'is-amber')}">
-        <div class="ag-queue-item-top">
-          <div class="ag-queue-item-title">${escapeHtml(t.title)}</div>
-          <span class="ag-status-badge ${badgeCls}">${badgeText}</span>
-        </div>
-        ${t.description ? `<div class="ag-queue-item-desc">${escapeHtml(t.description)}</div>` : ''}
-        <div class="ag-queue-item-foot">
-          <span class="tag">${escapeHtml(node ? (node.shortName || node.name) : 'Chung')}</span>
-          <div class="task-card-actions" style="border-top:none;padding-top:0;gap:4px">
-            ${!isDone ? `<button type="button" class="task-icon-btn js-ag-done" data-task-id="${escapeHtml(t.id)}" title="Đánh dấu hoàn thành">
-              <i data-lucide="check" class="ic-green"></i>
-            </button>` : ''}
-            <button type="button" class="task-icon-btn js-ag-edit" data-task-id="${escapeHtml(t.id)}" title="Sửa công việc">
-              <i data-lucide="pencil" class="ic-blue"></i>
-            </button>
-            <button type="button" class="task-icon-btn js-ag-del" data-task-id="${escapeHtml(t.id)}" title="Xóa công việc">
-              <i data-lucide="trash-2" class="ic-red"></i>
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  listEl.querySelectorAll('.js-ag-done').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = btn.getAttribute('data-task-id');
-      const task = state.tasks.find((t) => t.id === id);
-      if (!task) return;
-      task.status = 'done';
-      task.aiStatus = 'completed';
-      task.updatedAt = new Date().toISOString();
-      emit('tasks');
-      try {
-        await apiMoveTask(id, 'done');
-        if (notify) notify('Đã hoàn thành công việc Antigravity.');
-      } catch (err) {
-        if (notify) notify(`Không cập nhật được trạng thái: ${formatErrorVi(err)}`, 'error');
-      }
-    });
-  });
-
-  listEl.querySelectorAll('.js-ag-edit').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const task = state.tasks.find((t) => t.id === btn.getAttribute('data-task-id'));
-      if (task && typeof editTaskHandler === 'function') editTaskHandler(task);
-    });
-  });
-
-  listEl.querySelectorAll('.js-ag-del').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const task = state.tasks.find((t) => t.id === btn.getAttribute('data-task-id'));
-      if (task && typeof deleteTaskHandler === 'function') deleteTaskHandler(task);
-    });
-  });
-
-  refreshIcons();
-}
-
-export async function enqueueAntigravityTask(rawText, nodeId = null, notify = null) {
-  const cleaned = String(rawText || '').trim();
-  if (!cleaned) {
-    if (notify) notify('Vui lòng nhập nội dung cần chuyển cho Antigravity.', 'warn');
-    return null;
-  }
-  const lines = cleaned.split('\n').map((l) => l.trim()).filter(Boolean);
-  const title = (lines[0] || cleaned).slice(0, 96);
-  const description = lines.length > 1 ? cleaned.slice(0, 1200) : (cleaned.length > 96 ? cleaned.slice(0, 1200) : '');
-  const targetNode = nodeId || state.selectedNodeId || (state.nodes[0] && state.nodes[0].id) || 'ban-quan-doc';
-
-  const payload = {
-    nodeId: targetNode,
-    title,
-    description,
-    status: 'todo',
-    priority: 'medium',
-    source: 'manual',
-    assignee: 'Antigravity',
-    aiAgent: 'Antigravity',
-    aiAction: 'custom_ai',
-    aiStatus: 'queued',
-    aiResult: ''
-  };
-
-  try {
-    const res = await apiUpsertTask(payload);
-    const saved = res.task || payload;
-    state.tasks.unshift(saved);
-    emit('tasks');
-    renderAntigravityQueue(notify);
-    if (notify) notify('Đã chuyển vào Bảng chờ Antigravity.');
-    return saved;
-  } catch (err) {
-    if (notify) notify(`Không thêm được vào bảng chờ: ${formatErrorVi(err)}`, 'error');
-    return null;
-  }
-}
-
-export function switchAssistantTab(tab = 'chat') {
-  ragState.activeTab = tab === 'queue' ? 'queue' : 'chat';
-  const isQueue = ragState.activeTab === 'queue';
-  document.getElementById('assistant-tab-chat')?.classList.toggle('is-active', !isQueue);
-  document.getElementById('assistant-tab-queue')?.classList.toggle('is-active', isQueue);
-  document.getElementById('assistant-tab-chat')?.setAttribute('aria-selected', String(!isQueue));
-  document.getElementById('assistant-tab-queue')?.setAttribute('aria-selected', String(isQueue));
-  document.getElementById('assistant-pane-chat')?.classList.toggle('hidden', isQueue);
-  document.getElementById('assistant-pane-queue')?.classList.toggle('hidden', !isQueue);
-  if (isQueue) {
-    renderAntigravityQueue();
-    document.getElementById('ag-queue-input')?.focus();
-  }
-  refreshIcons();
-}
-
-function renderChatLog(notify = null) {
+function renderChatLog() {
   const logEl = document.getElementById('chat-log');
   if (!logEl) return;
 
   if (ragState.messages.length === 0) {
-    logEl.innerHTML = `<div class="chat-empty-state">Hỏi Gemini Pro hoặc giao việc sang Bảng chờ Antigravity.</div>`;
+    logEl.innerHTML = `<div class="chat-empty-state">Hỏi trợ lý về máy nghiền LM 53.3+3, nhắc việc Kanban hoặc số liệu từ BCSX / NMBP / QLGH.</div>`;
     return;
   }
 
-  logEl.innerHTML = ragState.messages.map((m, idx) => `
+  logEl.innerHTML = ragState.messages.map((m) => `
     <div class="chat-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}">
       <div class="chat-msg-head">
-        <span class="chat-msg-meta">${escapeHtml(m.meta || (m.role === 'user' ? 'Đốc công' : 'Gemini Pro'))}</span>
-        <button type="button" class="chat-to-ag-btn js-msg-to-ag" data-msg-idx="${idx}" title="Chuyển nội dung này sang Bảng chờ Antigravity">
-          <i data-lucide="bot"></i>
-          <span>Chuyển Antigravity</span>
-        </button>
+        <span class="chat-msg-meta">${escapeHtml(m.meta || (m.role === 'user' ? 'Đốc công' : 'Gemini'))}</span>
       </div>
       <div class="chat-msg-text">${escapeHtml(m.text)}</div>
     </div>
   `).join('');
 
-  logEl.querySelectorAll('.js-msg-to-ag').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const idx = Number(btn.getAttribute('data-msg-idx'));
-      const msg = ragState.messages[idx];
-      if (!msg) return;
-      btn.disabled = true;
-      const saved = await enqueueAntigravityTask(msg.text, null, notify);
-      btn.disabled = false;
-      if (saved) switchAssistantTab('queue');
-    });
-  });
-
   logEl.scrollTop = logEl.scrollHeight;
-  refreshIcons();
 }
 
 async function sendPrompt(prompt, taskType, notify) {
@@ -418,7 +318,7 @@ async function sendPrompt(prompt, taskType, notify) {
 
   const historySnapshot = ragState.messages.slice(-8).map((m) => ({ role: m.role, text: m.text }));
   ragState.messages.push({ role: 'user', text, meta: 'Đốc công' });
-  renderChatLog(notify);
+  renderChatLog();
 
   try {
     const contextText = await assembleContext();
@@ -446,7 +346,7 @@ async function sendPrompt(prompt, taskType, notify) {
       text: answer,
       meta: activeLabel
     });
-    renderChatLog(notify);
+    renderChatLog();
     syncActiveSessionToStore();
   } catch (err) {
     const msgVi = formatErrorVi(err);
@@ -455,7 +355,7 @@ async function sendPrompt(prompt, taskType, notify) {
       text: `Không thể kết nối Gemini: ${msgVi}`,
       meta: 'Thông báo lỗi'
     });
-    renderChatLog(notify);
+    renderChatLog();
     syncActiveSessionToStore();
     if (notify) notify(msgVi, 'error');
   } finally {
@@ -474,88 +374,9 @@ export function submitVoiceQuery(text, notify) {
   return sendPrompt(text, 'qa', notify);
 }
 
-function renderSkillPrompt(template, vars) {
-  return String(template || '')
-    .replace(/\{\{SHIFT\}\}/g, vars.shift)
-    .replace(/\{\{DATE\}\}/g, vars.date)
-    .replace(/\{\{TASK_TITLE\}\}/g, vars.taskTitle)
-    .replace(/\{\{TASK_DESC\}\}/g, vars.taskDesc)
-    .replace(/\{\{OPEN_TASKS\}\}/g, String(vars.openTasks));
-}
-
-export async function runAiTaskWorkflow(task, { notify, openAssistant, openShift3Confirm } = {}) {
-  const skill = getSkillById(task.aiAction) || {
-    id: task.aiAction || 'custom_ai',
-    name: 'Thực hiện tác vụ AI',
-    defaultAgent: task.aiAgent || 'Antigravity',
-    requireMailConfirm: task.aiAction === 'shift_report_mail',
-    prompt: 'Thực hiện nhiệm vụ "{{TASK_TITLE}}": {{TASK_DESC}}'
-  };
-
-  const agent = task.aiAgent || skill.defaultAgent || 'Antigravity';
-  const shift = getCurrentShiftInfo(new Date(), state.shifts);
-  const dateVn = formatDateVn(new Date());
-  const openTasks = state.tasks.filter((t) => t.status !== 'done').length;
-
-  const prompt = renderSkillPrompt(skill.prompt, {
-    shift: `${shift.name} (${shift.range})`,
-    date: dateVn,
-    taskTitle: task.title,
-    taskDesc: task.description || 'Không có ghi chú thêm',
-    openTasks
-  });
-
-  const taskType = skill.requireMailConfirm ? 'shift3_mail' : skill.id;
-
-  try {
-    const contextText = await assembleContext();
-    const res = await apiAskGemini({
-      mode: 'compact',
-      taskType,
-      prompt,
-      context: contextText,
-      model: state.geminiModel || getModelList()[0].id,
-      history: []
-    });
-
-    const output = res.answer || 'Trợ lý AI đã xử lý xong nhưng chưa trả về nội dung.';
-    if (skill.requireMailConfirm) ragState.lastDraftText = output;
-
-    if (!ragState.activeSessionId) ragState.activeSessionId = createSessionId();
-    appendAssistantLog('user', `[Tự động từ Kanban] ${task.title}`, `Giao cho ${agent}`);
-    appendAssistantLog('ai', output, `${agent} • ${skill.name}`);
-
-    if (skill.requireMailConfirm && typeof openShift3Confirm === 'function') {
-      if (openAssistant) await openAssistant();
-      openShift3Confirm();
-    } else if (notify) {
-      notify(`${agent} đã hoàn tất "${task.title}".`);
-    }
-
-    return { ok: true, output };
-  } catch (err) {
-    const msgVi = formatErrorVi(err);
-    appendAssistantLog('ai', `Lỗi xử lý (${agent}): ${msgVi}`, 'Cảnh báo');
-    return { ok: false, output: msgVi };
-  }
-}
-
 export async function openAssistantDrawer() {
   await ensureRagLoaded();
   syncGeminiModelsUi();
-
-  // Nếu chưa có danh sách model sống từ máy chủ thì nạp nền 1 lần
-  if (!state.meta?.geminiModels?.length && !state.demoMode && state.token) {
-    apiListGeminiModels(false)
-      .then((res) => {
-        if (res && Array.isArray(res.models) && res.models.length > 0) {
-          state.meta = { ...(state.meta || {}), geminiModels: res.models };
-          syncGeminiModelsUi(res.models);
-        }
-      })
-      .catch(() => {});
-  }
-
   if (!ragState.activeSessionId) {
     if (state.chatSessions.length > 0) loadConversation(state.chatSessions[0].id);
     else startNewConversation();
@@ -563,8 +384,6 @@ export async function openAssistantDrawer() {
     renderHistoryList();
     renderChatLog();
   }
-  renderAntigravityQueue();
-  switchAssistantTab(ragState.activeTab);
 }
 
 export function openShift3ConfirmModal(openBackdrop) {
@@ -598,12 +417,8 @@ export function openShift3ConfirmModal(openBackdrop) {
   modal.classList.remove('hidden');
 }
 
-export function initAssistantBindings({ notify, openBackdrop, closeModal, onOpenSkills, onRequestDelete, onEditTask }) {
-  deleteTaskHandler = onRequestDelete || null;
-  editTaskHandler = onEditTask || null;
-
+export function initAssistantBindings({ notify, closeModal }) {
   syncGeminiModelsUi();
-  updateAgQueueBadge();
 
   document.getElementById('assistant-model-select')?.addEventListener('change', (e) => {
     saveGeminiModel(e.target.value);
@@ -616,42 +431,7 @@ export function initAssistantBindings({ notify, openBackdrop, closeModal, onOpen
   });
 
   document.getElementById('chat-new-btn')?.addEventListener('click', () => {
-    switchAssistantTab('chat');
     startNewConversation();
-  });
-
-  document.getElementById('open-skills-btn')?.addEventListener('click', () => {
-    if (typeof onOpenSkills === 'function') onOpenSkills();
-  });
-
-  document.getElementById('assistant-tab-chat')?.addEventListener('click', () => switchAssistantTab('chat'));
-  document.getElementById('assistant-tab-queue')?.addEventListener('click', () => switchAssistantTab('queue'));
-
-  document.getElementById('chat-queue-ag-btn')?.addEventListener('click', async () => {
-    const input = document.getElementById('chat-input');
-    const txt = (input?.value || '').trim();
-    if (!txt) {
-      switchAssistantTab('queue');
-      return;
-    }
-    const btn = document.getElementById('chat-queue-ag-btn');
-    if (btn) btn.disabled = true;
-    const saved = await enqueueAntigravityTask(txt, null, notify);
-    if (btn) btn.disabled = false;
-    if (saved) {
-      input.value = '';
-      switchAssistantTab('queue');
-    }
-  });
-
-  document.getElementById('ag-queue-form')?.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const input = document.getElementById('ag-queue-input');
-    const nodeSel = document.getElementById('ag-queue-node');
-    const txt = (input?.value || '').trim();
-    if (!txt) return;
-    const saved = await enqueueAntigravityTask(txt, nodeSel?.value || null, notify);
-    if (saved && input) input.value = '';
   });
 
   document.getElementById('chat-send-btn')?.addEventListener('click', async () => {

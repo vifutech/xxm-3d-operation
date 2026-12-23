@@ -1303,6 +1303,14 @@ textarea {
   gap: 12px;
 }
 
+.task-form-compact {
+  gap: 11px;
+}
+
+.task-form-compact .field {
+  gap: 4px;
+}
+
 /* Node Detail Stats */
 .stats-row {
   display: grid;
@@ -2325,16 +2333,16 @@ textarea {
 /* Right Inventory Panel (Quản lý tồn) */
 .right-telemetry-panel {
   position: fixed;
-  top: 88px;
+  top: 82px;
   right: 14px;
-  width: 294px;
-  max-height: calc(100vh - 224px);
+  width: 300px;
+  max-height: calc(100vh - 184px);
   z-index: 25;
   border-radius: var(--radius-md);
-  padding: 13px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 8px;
   overflow: hidden;
   border: 1px solid rgba(56, 189, 248, 0.28);
   box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -2350,7 +2358,7 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 9px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--divider);
 }
 
@@ -2446,7 +2454,7 @@ textarea {
 .telemetry-body {
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 8px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -2719,10 +2727,10 @@ textarea {
 .tele-q-sub {
   font-size: 0.65rem;
   color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.28;
   margin-top: 1px;
+  word-break: break-word;
 }
 
 .tele-q-val {
@@ -3359,9 +3367,9 @@ textarea {
     right: 8px;
     bottom: 8px;
     width: auto;
-    max-height: 44dvh;
+    max-height: 52dvh;
     padding: 10px 11px;
-    gap: 8px;
+    gap: 7px;
     border-radius: 14px;
     z-index: 26;
   }

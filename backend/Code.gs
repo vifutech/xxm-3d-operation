@@ -34,13 +34,13 @@ const SHEETS = {
   TELEMETRY: 'THONG_SO_VAN_HANH'
 };
 
-const GEMINI_MODELS_CACHE_KEY = 'vicem_gemini_live_models_v1';
-const GEMINI_FALLBACK_MODELS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
-  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
-  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }
+const GEMINI_FREE_MODELS = [
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Mặc định)' },
+  { id: 'gemini-4-helium', label: 'Gemini 4 Helium (Nhanh)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Tiết kiệm)' }
 ];
+const GEMINI_MODELS_CACHE_KEY = 'vicem_gemini_live_models_v2';
+const GEMINI_FALLBACK_MODELS = GEMINI_FREE_MODELS;
 
 const VALID_STATUSES = ['todo', 'in_progress', 'done'];
 const VALID_PRIORITIES = ['low', 'medium', 'high'];
@@ -120,6 +120,12 @@ function doPost(e) {
       const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
       if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
       return jsonResponse_(handleBridgeRegisterTunnel_(payload));
+    }
+
+    if (action === 'bridge_diag_gemini') {
+      const bridgeAuth = requireBridgeKey_(payload.bridgeKey);
+      if (!bridgeAuth.ok) return jsonResponse_(bridgeAuth);
+      return jsonResponse_(handleBridgeDiagGemini_(payload));
     }
 
     // Mọi endpoint đọc/ghi của người dùng đều bắt buộc token phiên hợp lệ
@@ -280,7 +286,7 @@ function initDatabaseSheets() {
       'id', 'node_id', 'title', 'description', 'status', 'priority',
       'due_date', 'source', 'source_ref', 'assignee', 'shift',
       'created_at', 'updated_at', 'updated_by',
-      'ai_agent', 'ai_action', 'ai_status', 'ai_result'
+      'ai_agent', 'ai_action', 'ai_status', 'ai_result', 'assigner'
     ]);
   }
 
@@ -520,7 +526,7 @@ function handleBootstrap_(user) {
 
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty('GEMINI_API_KEY');
-  const geminiModels = apiKey ? fetchLiveGeminiModels_(apiKey, false) : GEMINI_FALLBACK_MODELS;
+  const geminiModels = GEMINI_FREE_MODELS.slice();
   return {
     ok: true,
     user: user,
@@ -574,6 +580,7 @@ function handleUpsertTask_(payload, user) {
     const description = String(input.description || '').trim();
 
     const rowIdx = findRowByColumnValue_(sheet, 1, taskId);
+    const assigner = String(input.assigner || '').trim();
     const rowData = [
       taskId, nodeId, title, description, status, priority,
       dueDate, source, sourceRef, assignee, shift,
@@ -583,7 +590,8 @@ function handleUpsertTask_(payload, user) {
       String(input.aiAgent || '').trim(),
       String(input.aiAction || '').trim(),
       String(input.aiStatus || '').trim(),
-      String(input.aiResult || '').slice(0, 4000)
+      String(input.aiResult || '').slice(0, 4000),
+      assigner
     ];
 
     if (rowIdx > 0) {
@@ -718,12 +726,17 @@ function handleBridgeSyncOutlook_(payload) {
       const priority = VALID_PRIORITIES.indexOf(item.priority) >= 0 ? item.priority : 'medium';
       const dueDate = String(item.dueDate || '').trim();
       const description = String(item.snippet || '').slice(0, 1200);
-      const assignee = String(item.sender || 'Outlook').trim();
+      const folderName = String(item.folderName || '').trim();
+      const rawSender = String(item.sender || 'Outlook').trim();
+      const assigner = /vũ/i.test(folderName + ' ' + rawSender)
+        ? 'Anh Vũ'
+        : (/hưng/i.test(folderName + ' ' + rawSender) ? 'Anh Hưng' : rawSender);
 
       sheet.appendRow([
         taskId, nodeId, title, description, 'todo', priority,
-        dueDate, 'outlook', entryId, assignee, String(item.folderName || ''),
-        item.receivedAt || now, now, 'sync_bridge'
+        dueDate, 'mail', entryId, '', folderName,
+        item.receivedAt || now, now, 'sync_bridge',
+        '', '', '', '', assigner
       ]);
       existingRefs[entryId] = true;
       inserted++;
@@ -777,6 +790,65 @@ function handleBridgeSyncZFiles_(payload) {
   }
 }
 
+function handleBridgeDiagGemini_(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return { ok: true, configured: false, models: [], error: 'GEMINI_API_KEY chưa được thiết lập.' };
+  }
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+    method: 'get',
+    headers: { 'x-goog-api-key': apiKey },
+    muteHttpExceptions: true
+  });
+  const status = res.getResponseCode();
+  let data = {};
+  try { data = JSON.parse(res.getContentText() || '{}'); } catch (_) { data = {}; }
+  if (status < 200 || status >= 300) {
+    return {
+      ok: true,
+      configured: true,
+      listStatus: status,
+      error: (data.error && data.error.message) || res.getContentText().slice(0, 300),
+      models: []
+    };
+  }
+  const rawList = Array.isArray(data.models) ? data.models : [];
+  const genModels = rawList
+    .filter(function (m) {
+      const methods = Array.isArray(m && m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      return /^models\/gemini-/i.test(String(m && m.name || '')) && methods.indexOf('generateContent') >= 0;
+    })
+    .map(function (m) {
+      return {
+        id: String(m.name).replace(/^models\//, ''),
+        label: String(m.displayName || '')
+      };
+    });
+
+  let testResult = null;
+  if (payload && payload.testModel) {
+    const t = callGeminiGenerate_(apiKey, String(payload.testModel), {
+      contents: [{ role: 'user', parts: [{ text: 'Trả lời đúng 1 từ: OK' }] }],
+      generationConfig: { maxOutputTokens: 16 }
+    });
+    testResult = {
+      model: String(payload.testModel),
+      status: t.status,
+      error: (t.data && t.data.error && t.data.error.message) || ''
+    };
+  }
+  return {
+    ok: true,
+    configured: true,
+    listStatus: status,
+    totalModels: rawList.length,
+    genModelsCount: genModels.length,
+    models: genModels,
+    testResult: testResult
+  };
+}
+
 function handleBridgeRegisterTunnel_(payload) {
   const tunnelUrl = String(payload.tunnelUrl || '').trim().replace(/\/+$/, '');
   const remoteToken = String(payload.remoteToken || '').trim();
@@ -821,7 +893,7 @@ function handleBridgeSyncTelemetry_(payload) {
       ['xe_cho_tro_bay', 'Xe chờ Tro bay', fmtNum(q.xeChoTroBay), 'xe', String(q.troBayDetail || ''), 'NMBP', (portals.nmbp && portals.nmbp.status) || 'unknown', now],
       ['xe_cho_clinker', 'Xe chờ nhận Clinker', fmtNum(q.xeChoClinker), 'xe', String(q.clinkerDetail || ''), 'NMBP', (portals.nmbp && portals.nmbp.status) || 'unknown', now],
       ['xe_cho_xi_mang', 'Xe chờ nhận Xi măng', fmtNum(q.xeChoXiMang), 'xe', String(q.xiMangDetail || ''), 'QLGH', (portals.qlgh && portals.qlgh.status) || 'unknown', now],
-      ['_meta_json', 'JSON snapshot đầy đủ', '', '', JSON.stringify({ reportDate: t.reportDate || '', syncedAt: t.syncedAt || now, portals: portals, inventory: inv, queues: q }).slice(0, 45000), 'bridge', 'ok', now]
+      ['_meta_json', 'JSON snapshot đầy đủ', '', '', JSON.stringify({ reportDate: t.reportDate || '', syncedAt: t.syncedAt || now, portals: portals, inventory: inv, queues: q, extra: t.extra || {} }).slice(0, 45000), 'bridge', 'ok', now]
     ];
 
     rows.forEach(function (rowData) {
@@ -972,19 +1044,8 @@ function fetchLiveGeminiModels_(apiKey, forceRefresh) {
   return GEMINI_FALLBACK_MODELS.slice();
 }
 
-function handleListGeminiModels_(payload) {
-  const props = PropertiesService.getScriptProperties();
-  const apiKey = props.getProperty('GEMINI_API_KEY');
-  if (!apiKey) {
-    return {
-      ok: false,
-      code: 'GEMINI_NOT_CONFIGURED',
-      message: 'Chưa thiết lập khóa API Gemini (GEMINI_API_KEY) trong cấu hình máy chủ.'
-    };
-  }
-  const forceRefresh = Boolean(payload && payload.forceRefresh);
-  const models = fetchLiveGeminiModels_(apiKey, forceRefresh);
-  return { ok: true, models: models };
+function handleListGeminiModels_() {
+  return { ok: true, models: GEMINI_FREE_MODELS.slice() };
 }
 
 function translateGeminiErrorVi_(status, rawMsg) {
@@ -1055,20 +1116,13 @@ function handleGeminiAssist_(payload, user) {
     };
   }
 
-  const liveModels = fetchLiveGeminiModels_(apiKey, false);
+  const allowedIds = GEMINI_FREE_MODELS.map(function (m) { return m.id; });
   const reqModel = String(payload.model || '').trim().replace(/^models\//, '');
-  const propModel = String(props.getProperty('GEMINI_MODEL') || '').trim().replace(/^models\//, '');
-  const validModelRx = /^gemini-[a-z0-9._-]+$/i;
+  let model = allowedIds.indexOf(reqModel) >= 0 ? reqModel : 'gemini-4-hydrogen';
 
-  let model = validModelRx.test(reqModel) ? reqModel : (validModelRx.test(propModel) ? propModel : '');
-  if (!model) {
-    model = liveModels.length > 0 ? liveModels[0].id : 'gemini-3.5-flash-lite';
-  }
-
-  const mode = String(payload.mode || 'compact') === 'deep' ? 'deep' : 'compact';
   const taskType = String(payload.taskType || 'qa').trim();
   const prompt = String(payload.prompt || '').trim();
-  const contextText = String(payload.context || '').slice(0, mode === 'deep' ? 16000 : 5000);
+  const contextText = String(payload.context || '').slice(0, 10000);
   const history = Array.isArray(payload.history) ? payload.history.slice(-10) : [];
 
   if (!prompt) {
@@ -1076,10 +1130,10 @@ function handleGeminiAssist_(payload, user) {
   }
 
   const systemInstruction = [
-    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
-    'Trả lời ngắn gọn, rõ ràng, thực dụng hoàn toàn bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
-    'Không bịa số liệu đo không có trong ngữ cảnh; nếu thiếu số liệu, đánh dấu [CẦN BỔ SUNG].',
-    'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu' : 'Gọn') + '.',
+    'Bạn là Trợ lý ảo nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
+    'Nhiệm vụ: (1) Tổng hợp, nhắc nhở công việc Kanban theo ca; (2) Tóm tắt, tra cứu chính xác số liệu sống từ các nguồn đã kết nối (BCSX ca XXM, NMBP, QLGH); (3) Hỏi đáp kỹ thuật máy nghiền LM 53.3+3.',
+    'Trả lời ngắn gọn, rõ ràng, thực dụng hoàn toàn bằng tiếng Việt, ưu tiên gạch đầu dòng dễ đọc.',
+    'CHỈ dùng số liệu có thật trong NGỮ CẢNH; tuyệt đối không tự bịa số đo. Nếu thiếu dữ liệu, nói rõ là chưa có số liệu.',
     'Loại tác vụ: ' + taskType + '.'
   ].join('\n');
 
@@ -1093,8 +1147,8 @@ function handleGeminiAssist_(payload, user) {
     role: 'user',
     parts: [
       {
-        text: (contextText ? '### NGỮ CẢNH KỸ THUẬT\n' + contextText + '\n\n' : '') +
-          '### YÊU CẦU TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
+        text: (contextText ? '### NGỮ CẢNH SỐNG CỦA APP & KỸ THUẬT\n' + contextText + '\n\n' : '') +
+          '### CÂU HỎI TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
       }
     ]
   });
@@ -1103,32 +1157,32 @@ function handleGeminiAssist_(payload, user) {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents: contents,
     generationConfig: {
-      temperature: 0.35,
-      maxOutputTokens: mode === 'deep' ? 2048 : 1600
+      temperature: 0.3,
+      maxOutputTokens: 1600
     }
   };
 
-  let resp = callGeminiGenerate_(apiKey, model, requestBody);
-  let rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
-  let lowerErr = rawErr.toLowerCase();
+  // Thử model người dùng chọn trước; nếu lỗi 429/503/404 thì tự xoay vòng qua 2 model Free OK còn lại
+  const tryOrder = [model].concat(allowedIds.filter(function (id) { return id !== model; }));
+  let resp = null;
+  let rawErr = '';
+  let usedModel = model;
 
-  // Nếu mô hình ngừng hỗ trợ / không tìm thấy -> tự làm mới danh sách mô hình sống & thử lại 1 lần
-  if ((resp.status < 200 || resp.status >= 300) &&
-      (resp.status === 404 || lowerErr.indexOf('no longer available') >= 0 || lowerErr.indexOf('not found') >= 0 || lowerErr.indexOf('deprecated') >= 0)) {
-    const refreshed = fetchLiveGeminiModels_(apiKey, true);
-    const altModel = pickReplacementModel_(refreshed, model);
-    if (altModel && altModel !== model) {
-      model = altModel;
-      resp = callGeminiGenerate_(apiKey, model, requestBody);
-      rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
+  for (let i = 0; i < tryOrder.length; i++) {
+    usedModel = tryOrder[i];
+    resp = callGeminiGenerate_(apiKey, usedModel, requestBody);
+    if (resp.status >= 200 && resp.status < 300) break;
+    rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
+    if (resp.status !== 404 && resp.status !== 429 && resp.status !== 503 && resp.status !== 500) {
+      break;
     }
   }
 
-  if (resp.status < 200 || resp.status >= 300) {
+  if (!resp || resp.status < 200 || resp.status >= 300) {
     return {
       ok: false,
       code: 'GEMINI_ERROR',
-      message: translateGeminiErrorVi_(resp.status, rawErr)
+      message: translateGeminiErrorVi_(resp ? resp.status : 0, rawErr)
     };
   }
 
@@ -1148,7 +1202,7 @@ function handleGeminiAssist_(payload, user) {
   return {
     ok: true,
     answer: answer,
-    model: model,
+    model: usedModel,
     usage: resp.data.usageMetadata || null
   };
 }
@@ -1266,7 +1320,7 @@ function readTasks_(ss) {
   const sheet = getOrCreateSheet_(ss, SHEETS.TASKS);
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
-  const colCount = Math.max(14, Math.min(sheet.getLastColumn(), 18));
+  const colCount = Math.max(14, Math.min(sheet.getLastColumn(), 19));
   const rows = sheet.getRange(2, 1, lastRow - 1, colCount).getValues();
   return rows
     .filter(function (r) { return String(r[0] || '').trim() !== ''; })
@@ -1274,6 +1328,21 @@ function readTasks_(ss) {
 }
 
 function rowToTaskObject_(r) {
+  const rawSource = String(r[7] || '').trim();
+  const isMail = rawSource === 'outlook' || rawSource === 'mail';
+  const shiftStr = String(r[10] || '').trim();
+  const rawAssignee = String(r[9] || '').trim();
+  let assigner = String(r[18] || '').trim();
+  let assignee = rawAssignee;
+  // Tương thích ngược với mail cũ trước khi có cột assigner
+  if (!assigner && isMail) {
+    if (/vũ/i.test(shiftStr + ' ' + rawAssignee)) assigner = 'Anh Vũ';
+    else if (/hưng/i.test(shiftStr + ' ' + rawAssignee)) assigner = 'Anh Hưng';
+    else if (rawAssignee) assigner = rawAssignee;
+    if (assigner && assignee === rawAssignee && !/gemini|antigravity|gravity/i.test(rawAssignee)) {
+      assignee = '';
+    }
+  }
   return {
     id: String(r[0] || '').trim(),
     nodeId: String(r[1] || 'ban-quan-doc').trim(),
@@ -1282,10 +1351,11 @@ function rowToTaskObject_(r) {
     status: VALID_STATUSES.indexOf(String(r[4]).trim()) >= 0 ? String(r[4]).trim() : 'todo',
     priority: VALID_PRIORITIES.indexOf(String(r[5]).trim()) >= 0 ? String(r[5]).trim() : 'medium',
     dueDate: normalizeDateCell_(r[6]),
-    source: String(r[7] || 'manual').trim(),
+    source: rawSource,
     sourceRef: String(r[8] || '').trim(),
-    assignee: String(r[9] || '').trim(),
-    shift: String(r[10] || '').trim(),
+    assignee: assignee,
+    assigner: assigner,
+    shift: shiftStr,
     createdAt: normalizeDateTimeCell_(r[11]),
     updatedAt: normalizeDateTimeCell_(r[12]),
     updatedBy: String(r[13] || '').trim(),

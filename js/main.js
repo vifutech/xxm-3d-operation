@@ -13,18 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223d';
+} from './api.js?v=20261223e';
 import {
-  appendAssistantLog,
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
-  openShift3ConfirmModal,
-  renderAntigravityQueue,
-  runAiTaskWorkflow,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223d';
+} from './assistant.js?v=20261223e';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -35,17 +31,18 @@ import {
   getCurrentShiftInfo,
   initVicemLogos,
   isTaskOverdue,
-  refreshIcons
-} from './config.js?v=20261223d';
+  refreshIcons,
+  sortTasksOrdered,
+  sourceLabelVi
+} from './config.js?v=20261223e';
 import {
   initKanbanBindings,
   moveTaskWithSync,
-  openSkillModal,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223d';
-import { VicemScene3D } from './scene3d.js?v=20261223d';
+} from './kanban.js?v=20261223e';
+import { VicemScene3D } from './scene3d.js?v=20261223e';
 import {
   clearSession,
   emit,
@@ -649,20 +646,15 @@ function renderNodeDrawer(nodeId) {
   }
 
   const listEl = document.getElementById('node-task-list');
-  const statusOrder = { in_progress: 0, todo: 1, done: 2 };
-  const nodeTasks = state.tasks
-    .filter((t) => t.nodeId === nodeId)
-    .filter((t) => {
-      if (nodeDrawerFilter === 'all') return true;
-      if (nodeDrawerFilter === 'overdue') return isTaskOverdue(t);
-      return t.status === nodeDrawerFilter;
-    })
-    .sort((a, b) => {
-      const ovA = isTaskOverdue(a) ? -1 : 0;
-      const ovB = isTaskOverdue(b) ? -1 : 0;
-      if (ovA !== ovB) return ovA - ovB;
-      return (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9);
-    });
+  const nodeTasks = sortTasksOrdered(
+    state.tasks
+      .filter((t) => t.nodeId === nodeId)
+      .filter((t) => {
+        if (nodeDrawerFilter === 'all') return true;
+        if (nodeDrawerFilter === 'overdue') return isTaskOverdue(t);
+        return t.status === nodeDrawerFilter;
+      })
+  );
 
   if (listEl) {
     if (nodeTasks.length === 0) {
@@ -671,6 +663,7 @@ function renderNodeDrawer(nodeId) {
       listEl.innerHTML = nodeTasks.map((t) => {
         const overdue = isTaskOverdue(t);
         const isMail = t.source === 'outlook' || t.source === 'mail';
+        const srcLbl = sourceLabelVi(t.source);
         const nextStatus = t.status === 'todo' ? 'in_progress' : (t.status === 'in_progress' ? 'done' : null);
         const dateText = formatDueDisplay(t.dueDate, true);
         return `
@@ -679,8 +672,9 @@ function renderNodeDrawer(nodeId) {
             <div class="task-card-foot">
               <div class="task-card-tags">
                 ${t.priority === 'high' ? `<span class="tag tag-high">Gấp</span>` : ''}
-                ${isMail ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : (t.source === 'zalo' ? `<span class="tag">Zalo</span>` : '')}
-                ${t.aiAgent ? `<span class="tag tag-ai ${t.aiStatus === 'running' ? 'is-running' : (t.aiStatus === 'completed' ? 'is-done' : '')}">${escapeHtml(t.aiAgent)}</span>` : ''}
+                ${isMail ? `<span class="tag tag-outlook">${escapeHtml(formatMailTag(t))}</span>` : (srcLbl ? `<span class="tag">${escapeHtml(srcLbl)}</span>` : '')}
+                ${t.assigner && !isMail ? `<span class="tag">Giao: ${escapeHtml(t.assigner)}</span>` : ''}
+                ${t.assignee ? `<span class="tag tag-ai">${escapeHtml(t.assignee)}</span>` : ''}
                 ${overdue ? `<span class="tag tag-overdue">Trễ ${escapeHtml(dateText)}</span>` : (dateText ? `<span class="tag">${escapeHtml(dateText)}</span>` : '')}
               </div>
               <div class="task-card-actions" style="gap:4px">
@@ -1258,34 +1252,12 @@ function bindGlobalUi() {
     notify,
     openModalBackdrop: updateBackdrop,
     closeModal: closeOverlay,
-    onRequestDelete: confirmDeleteTask,
-    onAiTaskTrigger: async (task) => runAiTaskWorkflow(task, {
-      notify,
-      openAssistant: async () => {
-        openOverlay('assistant-drawer', true);
-        await openAssistantDrawer();
-      },
-      openShift3Confirm: () => openShift3ConfirmModal(updateBackdrop)
-    }),
-    onViewAiResult: async (task) => {
-      openOverlay('assistant-drawer', true);
-      await openAssistantDrawer();
-      appendAssistantLog('ai', task.aiResult || 'Chưa có kết quả AI.', `${task.aiAgent || 'AI'} • Kết quả "${task.title}"`);
-    }
+    onRequestDelete: confirmDeleteTask
   });
   initAssistantBindings({
     notify,
     openBackdrop: updateBackdrop,
-    closeModal: closeOverlay,
-    onOpenSkills: () => {
-      openSkillModal(null, notify);
-      updateBackdrop();
-    },
-    onRequestDelete: confirmDeleteTask,
-    onEditTask: (task) => {
-      openTaskModal(task);
-      updateBackdrop();
-    }
+    closeModal: closeOverlay
   });
   initVoiceAssistant({
     notify,
@@ -1322,7 +1294,7 @@ function bindGlobalUi() {
         notify('Đã chuyển sang chế độ Tối.');
       } else if (lower.includes('thêm việc')) {
         const title = cleaned.replace(/.*thêm việc\s*/i, '').trim();
-        openTaskModal(title ? { title, nodeId: 'ban-quan-doc', status: 'todo', priority: 'medium', source: 'manual' } : null);
+        openTaskModal(title ? { title, nodeId: 'ban-quan-doc', status: 'todo', priority: 'medium', source: '' } : null);
         updateBackdrop();
       } else if (lower.includes('đóng lại') || lower.includes('thoát')) {
         closeAllOverlays();
@@ -1464,7 +1436,6 @@ function registerStoreListeners() {
       renderLeftSidebar();
       renderKanbanFilters();
       renderKanbanBoard(notify);
-      renderAntigravityQueue(notify);
       if (state.selectedNodeId) renderNodeDrawer(state.selectedNodeId);
     }
     if (topic === 'all') {
