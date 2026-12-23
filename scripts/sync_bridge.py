@@ -980,7 +980,7 @@ def collect_bcsx_inventory(config: Optional[Dict[str, Any]] = None) -> Tuple[Dic
     report_date = target_date.strftime("%d/%m/%Y")
 
     def _has_any(d: Optional[Dict[str, Optional[float]]]) -> bool:
-        return bool(d) and any(d.get(k) is not None for k in ("I17", "C44", "D44", "E44", "F44"))
+        return bool(d) and (d.get("I17") is not None and float(d["I17"]) > 0)
 
     try:
         used_date = target_date
@@ -1228,12 +1228,187 @@ def collect_nmbp_telemetry(port: int = 9223, config: Optional[Dict[str, Any]] = 
     return portal_info, q
 
 
+_qlgh_session_cache: Dict[str, Any] = {"opener": None, "sess": "", "step": "40", "referer": ""}
+_qlgh_session_lock = threading.Lock()
+
+
+def _qlgh_login_http(config: Dict[str, Any]) -> Tuple[Optional[Any], str, str, str]:
+    """Đăng nhập QLGH Oracle APEX trực tiếp bằng HTTP (~0.4s), KHÔNG cần mở trình duyệt Chrome 3D."""
+    creds = (config.get("portal_credentials") or {}).get("qlgh") or {}
+    username = str(creds.get("username") or "").strip()
+    password = str(creds.get("password") or "")
+    if not username or not password:
+        return None, "", "40", ""
+
+    import html as htmllib
+
+    ctx = ssl._create_unverified_context()
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(cj),
+    )
+    opener.addheaders = [(
+        "User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    )]
+
+    with opener.open(PORTAL_URLS["qlgh"], timeout=10) as r:
+        login_url = r.geturl()
+        page_html = r.read().decode("utf-8", errors="ignore")
+
+    if "login" not in login_url.lower() and "P9999_USERNAME" not in page_html:
+        m_s = re.search(r"[?&]session=(\d+)", login_url)
+        m_step = re.search(r'id="pFlowStepId"[^>]*value="(\d+)"', page_html)
+        return opener, (m_s.group(1) if m_s else ""), (m_step.group(1) if m_step else "40"), login_url
+
+    def _val(name: str) -> str:
+        m = re.search(rf'<input[^>]+(?:name|id)="{re.escape(name)}"[^>]*>', page_html)
+        if not m:
+            return ""
+        mv = re.search(r'value="([^"]*)"', m.group(0))
+        return htmllib.unescape(mv.group(1)) if mv else ""
+
+    m_form = re.search(r'<form[^>]+action="([^"]+)"', page_html)
+    accept_url = urllib.parse.urljoin("https://qlgh.vicemhatien.com.vn/ords/", htmllib.unescape(m_form.group(1))) if m_form else login_url
+
+    p_flow_id = _val("p_flow_id") or "109"
+    p_step_id = _val("p_flow_step_id") or "9999"
+    p_instance = _val("p_instance")
+    p_sub_id = _val("p_page_submission_id")
+    p_salt = _val("pSalt")
+    p_protected = _val("pPageItemsProtected")
+
+    p_json_obj = {
+        "pageItems": {
+            "itemsToSubmit": [
+                {"n": "P9999_USERNAME", "v": username},
+                {"n": "P9999_PASSWORD", "v": password},
+            ],
+            "protected": p_protected,
+            "rowVersion": "",
+        },
+        "salt": p_salt,
+    }
+    post_data = urllib.parse.urlencode({
+        "p_flow_id": p_flow_id,
+        "p_flow_step_id": p_step_id,
+        "p_instance": p_instance,
+        "p_debug": "",
+        "p_request": "LOGIN",
+        "p_reload_on_submit": "S",
+        "p_page_submission_id": p_sub_id,
+        "p_json": json.dumps(p_json_obj),
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        accept_url,
+        data=post_data,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": login_url,
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    )
+    with opener.open(req, timeout=10) as resp:
+        res_txt = resp.read().decode("utf-8", errors="ignore")
+
+    sess = p_instance
+    if res_txt.lstrip().startswith("{"):
+        j = json.loads(res_txt)
+        redir = j.get("redirectURL")
+        if not redir:
+            return None, "", "40", ""
+        m_s = re.search(r"[?&]session=(\d+)", redir)
+        if m_s:
+            sess = m_s.group(1)
+
+    target_url = f"{PORTAL_URLS['qlgh']}?session={sess}" if sess else PORTAL_URLS["qlgh"]
+    with opener.open(target_url, timeout=10) as rp:
+        final_url = rp.geturl()
+        target_html = rp.read().decode("utf-8", errors="ignore")
+    if "login" in final_url.lower():
+        return None, "", "40", ""
+    m_s2 = re.search(r"[?&]session=(\d+)", final_url)
+    if m_s2:
+        sess = m_s2.group(1)
+    m_step = re.search(r'id="pFlowStepId"[^>]*value="(\d+)"', target_html)
+    step = m_step.group(1) if m_step else "40"
+    return opener, sess, step, final_url
+
+
+def _qlgh_fetch_yard(config: Dict[str, Any], force_login: bool = False) -> Optional[Dict[str, Any]]:
+    with _qlgh_session_lock:
+        opener = None if force_login else _qlgh_session_cache.get("opener")
+        sess = "" if force_login else str(_qlgh_session_cache.get("sess") or "")
+        step = str(_qlgh_session_cache.get("step") or "40")
+        ref = str(_qlgh_session_cache.get("referer") or PORTAL_URLS["qlgh"])
+
+    if opener is None or not sess:
+        opener, sess, step, ref = _qlgh_login_http(config)
+        if not opener or not sess:
+            return None
+        with _qlgh_session_lock:
+            _qlgh_session_cache.update({"opener": opener, "sess": sess, "step": step, "referer": ref})
+
+    ajax_url = f"https://qlgh.vicemhatien.com.vn/ords/wwv_flow.ajax?p_context=ereport/bai-xuat-hang-3d/{sess}"
+    ajax_body = urllib.parse.urlencode({
+        "p_flow_id": "109",
+        "p_flow_step_id": step,
+        "p_instance": sess,
+        "p_request": "APPLICATION_PROCESS=GET_YARD",
+        "x01": "UBP",
+    }).encode("utf-8")
+    req_ax = urllib.request.Request(
+        ajax_url,
+        data=ajax_body,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": ref or PORTAL_URLS["qlgh"],
+        },
+    )
+    try:
+        with opener.open(req_ax, timeout=8) as rx:
+            raw = rx.read().decode("utf-8", errors="ignore")
+        if raw.lstrip().startswith("{"):
+            return json.loads(raw)
+    except Exception:
+        pass
+
+    if not force_login:
+        return _qlgh_fetch_yard(config, force_login=True)
+    return None
+
+
+def _parse_qlgh_ts(raw: Any) -> Optional[dt.datetime]:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f"):
+        try:
+            return dt.datetime.strptime(s[:26], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _fmt_dur_vn(minutes: float) -> str:
+    m = max(0, int(minutes))
+    if m < 60:
+        return f"{m}'"
+    if m < 1440:
+        return f"{m // 60} giờ {m % 60}'"
+    return f"{m // 1440} ngày {(m % 1440) // 60} giờ {m % 60}'"
+
+
 def collect_qlgh_telemetry(
     port: int = 9223,
     config: Optional[Dict[str, Any]] = None,
     force_reload: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Đọc xe chờ nhận Xi măng từ QLGH (Bãi xuất hàng 3D) — fast-path 1 WebSocket nếu tab đang mở."""
+    """Đọc siêu nhẹ (~0.3s, 0% CPU) xe chờ nhận Xi măng từ QLGH qua APEX JSON API GET_YARD."""
+    cfg = config or {}
     portal_info: Dict[str, Any] = {"status": "unknown", "note": "", "url": PORTAL_URLS["qlgh"]}
     q: Dict[str, Any] = {
         "xeChoXiMang": None,
@@ -1245,160 +1420,104 @@ def collect_qlgh_telemetry(
         "xiMangChoTB": "",
     }
 
-    max_age_sec = 10 if force_reload else 55
-    ws = get_tab_ws("qlgh.vicemhatien.com.vn", port)
-    if not ws:
-        ws = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
-    if not ws:
-        portal_info["status"] = "tab_closed"
-        portal_info["note"] = "Không khởi tạo được tab ngầm QLGH"
-        return portal_info, q
+    try:
+        data = _qlgh_fetch_yard(cfg, force_login=False)
+        if not data or not isinstance(data.get("lines"), list):
+            portal_info["status"] = "login_required"
+            portal_info["note"] = "Đăng nhập QLGH chưa thành công — kiểm tra tài khoản/mật khẩu"
+            return portal_info, q
 
-    trigger_js = (
-        r"""((maxAgeSec) => {
-      const href = location.href || '';
-      if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
-        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
-      }
-      const txt0 = (document.body && document.body.innerText) || '';
-      if (!/Bãi chờ nhận hàng/i.test(txt0)) {
-        return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
-      }
-      const btn = document.querySelector('button[data-id="reload"]')
-        || Array.from(document.querySelectorAll('button, a')).find(e => (e.innerText || '').trim() === 'Tải lại');
-      const tagEl = document.querySelector('[data-id="tag"]');
-      const oldStamp = (tagEl && tagEl.innerText ? tagEl.innerText : '').trim();
-      const tm = oldStamp.match(/Tải lúc\s*(\d{2}):(\d{2}):(\d{2})/i);
-      if (tm) {
-        const now = new Date();
-        const tagSec = parseInt(tm[1], 10) * 3600 + parseInt(tm[2], 10) * 60 + parseInt(tm[3], 10);
-        const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-        const ageSec = (nowSec - tagSec + 86400) % 86400;
-        if (ageSec >= 0 && ageSec <= maxAgeSec) {
-          return JSON.stringify({ status: 'ready', oldStamp });
-        }
-      }
-      if (btn) {
-        try { btn.click(); } catch (e) {}
-        return JSON.stringify({ status: 'reloading', oldStamp });
-      }
-      return JSON.stringify({ status: 'ready', oldStamp });
-    })("""
-        + str(int(max_age_sec))
-        + ")"
-    )
+        lines = [ln for ln in data["lines"] if isinstance(ln, dict)]
+        now_dt = _parse_qlgh_ts(data.get("now")) or dt.datetime.now()
+        snap_dt = _parse_qlgh_ts(data.get("snapshot"))
 
-    read_js = r"""(() => {
-      const href = location.href || '';
-      if (document.querySelector('input[type="password"]') || /f\?p=.*LOGIN/i.test(href)) {
-        return JSON.stringify({ status: 'login_required', note: 'Cần đăng nhập lại QLGH' });
-      }
-      const txt = (document.body && document.body.innerText) || '';
-      if (!/Bãi chờ nhận hàng/i.test(txt)) {
-        return JSON.stringify({ status: 'wrong_page', note: 'Mở trang Bãi xuất hàng 3D trên QLGH' });
-      }
-      const lines = txt.split('\n').map(l => l.trim()).filter(Boolean);
+        # Gộp các dòng đơn hàng theo từng xe (ln["key"]) giống hệt yard3d.js
+        vehicles: Dict[str, Dict[str, Any]] = {}
+        for ln in lines:
+            vkey = str(ln.get("key") or ln.get("plate") or id(ln))
+            qty = float(ln.get("qty") or ln.get("tons") or 0)
+            st = str(ln.get("effStatus") or ln.get("status") or "").upper()
+            water = str(ln.get("water") or "N").upper() == "Y"
+            bulk = str(ln.get("bulk") or "N").upper() == "Y"
+            suspect = str(ln.get("suspect") or ln.get("isSuspect") or "N").upper() == "Y"
+            wb_in = _parse_qlgh_ts(ln.get("wbInAt") or ln.get("wbIn"))
+            call_dt = _parse_qlgh_ts(ln.get("callAt") or ln.get("smsAt") or ln.get("call"))
+            bay_id = ln.get("bayId")
+            has_bay = bay_id is not None and str(bay_id).strip() not in ("", "-1")
 
-      const getAfter = (labelRe) => {
-        const idx = lines.findIndex(l => labelRe.test(l));
-        return idx >= 0 ? lines.slice(idx + 1, idx + 5) : [];
-      };
+            if vkey not in vehicles:
+                vehicles[vkey] = {
+                    "status": st,
+                    "water": water,
+                    "bulk": bulk,
+                    "suspect": suspect,
+                    "tons": qty,
+                    "wbIn": wb_in,
+                    "call": call_dt,
+                    "hasBay": has_bay,
+                }
+            else:
+                v = vehicles[vkey]
+                v["tons"] += qty
+                v["bulk"] = v["bulk"] or bulk
+                v["suspect"] = v["suspect"] or suspect
+                v["hasBay"] = v["hasBay"] or has_bay
+                if v["wbIn"] is None and wb_in is not None:
+                    v["wbIn"] = wb_in
+                if call_dt is not None and (v["call"] is None or call_dt > v["call"]):
+                    v["call"] = call_dt
 
-      const waitBlk = getAfter(/^Bãi chờ nhận hàng$/i);
-      const waitInfo = waitBlk[0] || '';
-      const waitNum = waitBlk.find(l => /^\d+$/.test(l));
-      const waitTons = waitBlk.find(l => /t$/i.test(l)) || '';
+        lot_vehs: List[Dict[str, Any]] = []
+        bay_cnt = 0
+        exit_cnt = 0
+        plant_cnt = 0
+        wait_mins: List[float] = []
 
-      const loadBlk = getAfter(/^Đang nhận tại máng$/i);
-      const loadNum = loadBlk.find(l => /^\d+$/.test(l));
+        for v in vehicles.values():
+            st = v["status"]
+            if st != "RECEIVED":
+                plant_cnt += 1
 
-      const outBlk = getAfter(/^Bãi chờ cân ra$/i);
-      const outNum = outBlk.find(l => /^\d+$/.test(l));
+            wb_in = v["wbIn"]
+            if st in ("RECEIVING", "PRINTING") and wb_in is not None:
+                wait_mins.append(max(0.0, (now_dt - wb_in).total_seconds() / 60.0))
 
-      const totBlk = getAfter(/^Tổng trong nhà máy$/i);
-      const totNum = totBlk.find(l => /^\d+$/.test(l));
+            if v["water"]:
+                continue
 
-      const c180Blk = getAfter(/^Chờ từ 180 phút$/i);
-      const c180Num = c180Blk.find(l => /^\d+$/.test(l));
+            if st == "PRINTED":
+                exit_cnt += 1
+            elif st == "RECEIVING":
+                if v["hasBay"]:
+                    bay_cnt += 1
+                else:
+                    call_dt = v["call"]
+                    is_called = (not v["bulk"]) and (not v["suspect"]) and (call_dt is not None) and (wb_in is not None) and (call_dt >= wb_in)
+                    if not is_called:
+                        lot_vehs.append(v)
 
-      const tbBlk = getAfter(/^Thời gian chờ TB$/i);
-      const tbText = tbBlk[0] || '';
+        bao_cnt = sum(1 for x in lot_vehs if not x["bulk"])
+        xa_cnt = sum(1 for x in lot_vehs if x["bulk"])
+        lot_tons = sum(x["tons"] for x in lot_vehs)
 
-      const stamp = lines.find(l => /Tải lúc/i.test(l)) || '';
+        over_180 = sum(1 for m in wait_mins if m >= 180.0)
+        avg_min = round(sum(wait_mins) / len(wait_mins)) if wait_mins else 0
 
-      const mBao = waitInfo.match(/Bao\s+(\d+)/i);
-      const mXa = waitInfo.match(/Xá\s+(\d+)/i);
+        q["xeChoXiMang"] = len(lot_vehs)
+        q["xiMangTongNhaMay"] = plant_cnt
+        q["xiMangDangNhan"] = bay_cnt
+        q["xiMangChoCanRa"] = exit_cnt
+        q["xiMangCho180p"] = over_180
+        q["xiMangChoTB"] = _fmt_dur_vn(avg_min) if wait_mins else "0'"
+        tons_str = f"{lot_tons:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " t"
+        q["xiMangDetail"] = f"Bao {bao_cnt} • Xá {xa_cnt} • {tons_str}"
 
-      return JSON.stringify({
-        status: 'ok',
-        waiting: waitNum !== undefined ? parseInt(waitNum, 10) : null,
-        waitTons,
-        bao: mBao ? parseInt(mBao[1], 10) : null,
-        xa: mXa ? parseInt(mXa[1], 10) : null,
-        loading: loadNum !== undefined ? parseInt(loadNum, 10) : null,
-        waitOut: outNum !== undefined ? parseInt(outNum, 10) : null,
-        totalPlant: totNum !== undefined ? parseInt(totNum, 10) : null,
-        wait180: c180Num !== undefined ? parseInt(c180Num, 10) : null,
-        avgWait: tbText,
-        stamp
-      });
-    })()"""
-
-    def _try_read(tab_ws: str) -> Tuple[str, Dict[str, Any]]:
-        c = None
-        try:
-            c = CDPClient(tab_ws, timeout=15)
-            raw0 = c.eval_js(trigger_js)
-            res0 = json.loads(raw0) if raw0 else {}
-            st0 = res0.get("status", "error")
-            if st0 in ("login_required", "wrong_page"):
-                return st0, res0
-            if st0 == "reloading":
-                old_stamp = str(res0.get("oldStamp") or "").strip()
-                for i in range(16):  # tối đa ~4.8s chờ mốc "Tải lúc ..." đổi sang bản mới
-                    time.sleep(0.3)
-                    try:
-                        cur_stamp = str(c.eval_js("(document.querySelector('[data-id=\"tag\"]')?.innerText || '').trim()") or "").strip()
-                    except Exception:
-                        cur_stamp = ""
-                    if old_stamp:
-                        if cur_stamp and cur_stamp != old_stamp:
-                            break
-                    elif i >= 4 and cur_stamp:
-                        break
-            raw = c.eval_js(read_js)
-            res = json.loads(raw) if raw else {}
-            return str(res.get("status") or "error"), res
-        except Exception as exc:
-            return "error", {"note": str(exc)[:180]}
-        finally:
-            if c:
-                c.close()
-
-    status, res = _try_read(ws)
-    if status in ("login_required", "wrong_page"):
-        ws2 = ensure_portal_tab_and_login("qlgh", PORTAL_URLS["qlgh"], "qlgh.vicemhatien.com.vn", config or {}, port)
-        if ws2:
-            status, res = _try_read(ws2)
-
-    portal_info["status"] = status
-    portal_info["note"] = res.get("note", "")
-    if status == "ok":
-        q["xeChoXiMang"] = res.get("waiting")
-        q["xiMangTongNhaMay"] = res.get("totalPlant")
-        q["xiMangDangNhan"] = res.get("loading")
-        q["xiMangChoCanRa"] = res.get("waitOut")
-        q["xiMangCho180p"] = res.get("wait180")
-        q["xiMangChoTB"] = str(res.get("avgWait") or "")
-        parts = []
-        if res.get("bao") is not None:
-            parts.append(f"Bao {res['bao']}")
-        if res.get("xa") is not None:
-            parts.append(f"Xá {res['xa']}")
-        if res.get("waitTons"):
-            parts.append(str(res["waitTons"]))
-        q["xiMangDetail"] = " • ".join(parts)
-        portal_info["note"] = str(res.get("stamp") or "Đã đọc bãi xuất hàng 3D")
+        snap_lbl = snap_dt.strftime("%H:%M") if snap_dt else "--:--"
+        portal_info["status"] = "ok"
+        portal_info["note"] = f"Tải lúc {now_dt.strftime('%H:%M:%S')} · dữ liệu {snap_lbl} (HTTP API)"
+    except Exception as exc:
+        portal_info["status"] = "error"
+        portal_info["note"] = str(exc)[:180]
 
     return portal_info, q
 
