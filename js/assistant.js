@@ -10,7 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223h';
+} from './api.js?v=20261223i';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223i';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -24,8 +25,8 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223h';
-import { getNodeById, saveChatSessions, saveGeminiModel, state } from './state.js';
+} from './config.js?v=20261223i';
+import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {
   loaded: false,
@@ -33,7 +34,9 @@ const ragState = {
   incidents: [],
   lastDraftText: '',
   activeSessionId: null,
-  messages: []
+  messages: [],
+  pendingAttachments: [],
+  notify: null
 };
 
 function createSessionId() {
@@ -286,37 +289,165 @@ async function assembleContext() {
   return parts.join('\n\n');
 }
 
+function renderAttachmentPreview() {
+  const el = document.getElementById('chat-attach-preview');
+  if (!el) return;
+  if (ragState.pendingAttachments.length === 0) {
+    el.innerHTML = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.classList.remove('hidden');
+  el.innerHTML = ragState.pendingAttachments.map((att, idx) => `
+    <div class="chat-attach-chip">
+      ${att.isImage && att.previewUrl ? `<img src="${att.previewUrl}" alt="" class="chat-attach-thumb" />` : `<i data-lucide="file-spreadsheet" class="ic-green"></i>`}
+      <span class="chat-attach-name">${escapeHtml(att.name)}</span>
+      <button type="button" class="chat-attach-rm js-rm-attach" data-rm-idx="${idx}" title="Gỡ đính kèm">×</button>
+    </div>
+  `).join('');
+  el.querySelectorAll('.js-rm-attach').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-rm-idx'));
+      ragState.pendingAttachments.splice(idx, 1);
+      renderAttachmentPreview();
+    });
+  });
+  refreshIcons();
+}
+
+function resizeImageToJpegBase64(file, maxDim = 1280, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const base64 = dataUrl.split(',')[1] || '';
+        resolve({ base64, previewUrl: dataUrl, mimeType: 'image/jpeg' });
+      };
+      img.onerror = () => reject(new Error('Không đọc được ảnh.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFilesAsAttachments(fileList, notify) {
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    if (ragState.pendingAttachments.length >= 3) {
+      if (notify) notify('Tối đa 3 tệp/ảnh mỗi lượt gửi.', 'warn');
+      break;
+    }
+    const name = file.name || 'tep-dinh-kem';
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    try {
+      if (file.type && file.type.startsWith('image/')) {
+        const img = await resizeImageToJpegBase64(file);
+        if (img.base64.length > 580000) {
+          if (notify) notify(`Ảnh "${name}" quá lớn sau khi nén.`, 'warn');
+          continue;
+        }
+        ragState.pendingAttachments.push({
+          name,
+          isImage: true,
+          mimeType: img.mimeType,
+          data: img.base64,
+          previewUrl: img.previewUrl
+        });
+      } else if ((ext === 'xlsx' || ext === 'xls') && window.XLSX) {
+        const buf = await file.arrayBuffer();
+        const wb = window.XLSX.read(buf, { type: 'array' });
+        const parts = wb.SheetNames.slice(0, 2).map((sn) => {
+          const csv = window.XLSX.utils.sheet_to_csv(wb.Sheets[sn]);
+          return `--- Sheet: ${sn} ---\n${csv.slice(0, 3800)}`;
+        });
+        ragState.pendingAttachments.push({
+          name,
+          isImage: false,
+          mimeType: 'text/csv',
+          textContent: parts.join('\n\n').slice(0, 8000)
+        });
+      } else if (['csv', 'txt', 'md', 'json', 'log'].includes(ext) || (file.type && file.type.startsWith('text/'))) {
+        const txt = await file.text();
+        ragState.pendingAttachments.push({
+          name,
+          isImage: false,
+          mimeType: file.type || 'text/plain',
+          textContent: txt.slice(0, 8000)
+        });
+      } else if (notify) {
+        notify(`Chưa hỗ trợ định dạng "${name}". Hãy chọn ảnh, .xlsx, .csv hoặc .txt.`, 'warn');
+      }
+    } catch (err) {
+      if (notify) notify(`Không đọc được tệp "${name}": ${formatErrorVi(err)}`, 'error');
+    }
+  }
+  renderAttachmentPreview();
+}
+
 function renderChatLog() {
   const logEl = document.getElementById('chat-log');
   if (!logEl) return;
 
   if (ragState.messages.length === 0) {
-    logEl.innerHTML = `<div class="chat-empty-state">Hỏi trợ lý về máy nghiền LM 53.3+3, nhắc việc Kanban hoặc số liệu từ BCSX / NMBP / QLGH.</div>`;
+    logEl.innerHTML = `<div class="chat-empty-state">Hỏi mọi chủ đề như Gemini bình thường, đính kèm ảnh/Excel, yêu cầu vẽ biểu đồ, sơ đồ hoặc xuất file (.xlsx / .doc / .csv).</div>`;
     return;
   }
 
-  logEl.innerHTML = ragState.messages.map((m) => (
-    m.role === 'user'
-      ? `
+  logEl.innerHTML = ragState.messages.map((m, idx) => {
+    if (m.role === 'user') {
+      const filesHtml = Array.isArray(m.files) && m.files.length > 0
+        ? `<div class="chat-user-files">${m.files.map((f) => `<span class="chat-user-file-tag">${f.isImage ? '🖼' : '📄'} ${escapeHtml(f.name)}</span>`).join('')}</div>`
+        : '';
+      return `
     <div class="chat-msg is-user">
+      ${filesHtml}
       <div class="chat-msg-text">${escapeHtml(m.text)}</div>
-    </div>`
-      : `
-    <div class="chat-msg is-ai">
+    </div>`;
+    }
+    const showActions = !m.isError && m.meta !== 'Thông báo lỗi';
+    const contentHtml = showActions
+      ? `<div class="chat-msg-md">${renderChatMarkdown(m.text, idx)}</div>`
+      : `<div class="chat-msg-text">${escapeHtml(m.text)}</div>`;
+    const actionsHtml = showActions
+      ? `<div class="chat-msg-actions">
+          <button type="button" class="chat-chip-btn js-copy-msg" data-msg-idx="${idx}">Sao chép</button>
+          <button type="button" class="chat-chip-btn js-word-msg" data-msg-idx="${idx}">Xuất Word</button>
+        </div>`
+      : '';
+    return `
+    <div class="chat-msg is-ai${showActions ? '' : ' is-error-msg'}">
       <div class="chat-msg-head">
         <span class="chat-msg-meta">${escapeHtml(m.meta || 'Gemini')}</span>
       </div>
-      <div class="chat-msg-text">${escapeHtml(m.text)}</div>
-    </div>`
-  )).join('');
+      ${contentHtml}
+      ${actionsHtml}
+    </div>`;
+  }).join('');
 
+  hydrateChatArtifacts(logEl, ragState.messages, ragState.notify);
+  refreshIcons();
   logEl.scrollTop = logEl.scrollHeight;
 }
 
 async function sendPrompt(prompt, taskType, notify) {
   const text = String(prompt || '').trim();
-  if (!text) return;
+  const attachmentsToSend = ragState.pendingAttachments.slice(0, 3);
+  if (!text && attachmentsToSend.length === 0) return;
 
+  if (notify) ragState.notify = notify;
   if (!ragState.activeSessionId) ragState.activeSessionId = createSessionId();
 
   const sendBtn = document.getElementById('chat-send-btn');
@@ -326,7 +457,12 @@ async function sendPrompt(prompt, taskType, notify) {
     .filter((m) => m && !m.isError && m.meta !== 'Thông báo lỗi' && !String(m.text || '').startsWith('Không thể kết nối Gemini:'))
     .slice(-8)
     .map((m) => ({ role: m.role, text: m.text }));
-  ragState.messages.push({ role: 'user', text, meta: '' });
+
+  const displayText = text || 'Phân tích tệp/ảnh đính kèm';
+  const fileBadges = attachmentsToSend.map((a) => ({ name: a.name, isImage: Boolean(a.isImage) }));
+  ragState.messages.push({ role: 'user', text: displayText, meta: '', files: fileBadges });
+  ragState.pendingAttachments = [];
+  renderAttachmentPreview();
   renderChatLog();
 
   try {
@@ -335,10 +471,16 @@ async function sendPrompt(prompt, taskType, notify) {
     const res = await apiAskGemini({
       mode: 'compact',
       taskType,
-      prompt: text,
+      prompt: text || 'Hãy phân tích nội dung tệp/ảnh đính kèm này.',
       context: contextText,
       model: chosenModel,
-      history: historySnapshot
+      history: historySnapshot,
+      attachments: attachmentsToSend.map((a) => ({
+        name: a.name,
+        mimeType: a.mimeType,
+        data: a.data || '',
+        textContent: a.textContent || ''
+      }))
     });
 
     const answer = res.answer || 'Chưa nhận được nội dung phản hồi từ Gemini.';
@@ -428,7 +570,15 @@ export function openShift3ConfirmModal(openBackdrop) {
 }
 
 export function initAssistantBindings({ notify, closeModal }) {
+  ragState.notify = notify;
   syncGeminiModelsUi();
+
+  subscribe((topic) => {
+    if (topic === 'theme' && ragState.messages.length > 0) {
+      const drawer = document.getElementById('assistant-drawer');
+      if (drawer && !drawer.classList.contains('hidden')) renderChatLog();
+    }
+  });
 
   document.getElementById('assistant-model-select')?.addEventListener('change', (e) => {
     saveGeminiModel(e.target.value);
@@ -444,10 +594,31 @@ export function initAssistantBindings({ notify, closeModal }) {
     startNewConversation();
   });
 
+  const fileInput = document.getElementById('chat-file-input');
+  document.getElementById('chat-attach-btn')?.addEventListener('click', () => {
+    fileInput?.click();
+  });
+  fileInput?.addEventListener('change', async (e) => {
+    await addFilesAsAttachments(e.target.files, notify);
+    fileInput.value = '';
+  });
+
+  document.getElementById('chat-input')?.addEventListener('paste', async (e) => {
+    const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+    const imgFiles = items
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      await addFilesAsAttachments(imgFiles, notify);
+    }
+  });
+
   document.getElementById('chat-send-btn')?.addEventListener('click', async () => {
     const input = document.getElementById('chat-input');
     const txt = input.value.trim();
-    if (!txt) return;
+    if (!txt && ragState.pendingAttachments.length === 0) return;
     input.value = '';
     await sendPrompt(txt, 'qa', notify);
   });

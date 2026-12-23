@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261223h" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261223h" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261223i" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261223i" />
 
   <script type="importmap">
     {
@@ -25,6 +25,8 @@
     }
   </script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
 </head>
 <body>
   <!-- ===================================================================== -->
@@ -546,7 +548,12 @@
       <div class="assistant-main">
         <div class="assistant-pane">
           <div id="chat-log" class="chat-log"></div>
+          <div id="chat-attach-preview" class="chat-attach-preview hidden"></div>
           <div class="chat-composer">
+            <input id="chat-file-input" type="file" accept="image/*,.xlsx,.xls,.csv,.txt,.md,.json,.log" multiple hidden />
+            <button id="chat-attach-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Đính kèm ảnh hoặc file (Excel, CSV, TXT)">
+              <i data-lucide="paperclip" class="ic-blue"></i>
+            </button>
             <textarea id="chat-input" class="textarea" rows="2" aria-label="Nhập nội dung trò chuyện"></textarea>
             <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Nói bằng giọng nói">
               <i data-lucide="mic" class="ic-cyan"></i>
@@ -976,6 +983,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261223h"></script>
+  <script type="module" src="./js/main.js?v=20261223i"></script>
 </body>
 </html>

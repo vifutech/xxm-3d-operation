@@ -1171,36 +1171,68 @@ function handleGeminiAssist_(payload, user) {
   const prompt = String(payload.prompt || '').trim();
   const contextText = String(payload.context || '').slice(0, 10000);
   const history = sanitizeGeminiHistory_(payload.history);
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
 
-  if (!prompt) {
-    return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập nội dung cần hỏi.' };
+  if (!prompt && attachments.length === 0) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập nội dung hoặc đính kèm tệp/ảnh.' };
   }
+  const effectivePrompt = prompt || 'Hãy phân tích nội dung tệp/ảnh đính kèm này.';
 
   const systemInstruction = [
-    'Bạn là Trợ lý ảo nội bộ hỗ trợ vận hành nhà máy xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
-    'Nhiệm vụ: (1) Tổng hợp, nhắc nhở công việc Kanban theo ca; (2) Tóm tắt, tra cứu chính xác số liệu sống từ các nguồn đã kết nối (BCSX ca XXM, NMBP, QLGH); (3) Hỏi đáp kỹ thuật máy nghiền LM 53.3+3.',
-    'Trả lời ngắn gọn, rõ ràng, thực dụng hoàn toàn bằng tiếng Việt, ưu tiên gạch đầu dòng dễ đọc.',
-    'CHỈ dùng số liệu có thật trong NGỮ CẢNH; tuyệt đối không tự bịa số đo. Nếu thiếu dữ liệu, nói rõ là chưa có số liệu.',
+    'Bạn là trợ lý AI Gemini đa năng, trả lời tự nhiên, rõ ràng bằng tiếng Việt.',
+    'Bạn có thể trả lời MỌI chủ đề (soạn thảo, phân tích, toán học, lập trình, lập bảng, dịch thuật, kế hoạch, đời sống...) như Gemini thông thường.',
+    'Ngoài ra bạn được cung cấp dữ liệu sống nội bộ nhà máy xi măng VICEM (Loesche LM 53.3+3 — PC40 / PCB40, Kanban ca, BCSX, NMBP, QLGH). Khi câu hỏi liên quan đến nhà máy/số liệu, CHỈ dùng đúng số có trong NGỮ CẢNH (tuyệt đối không tự bịa số đo; nếu thiếu thì nói rõ chưa có). Khi câu hỏi không liên quan nhà máy thì trả lời bình thường, không nhắc lại dữ liệu nhà máy nếu không cần.',
+    '',
+    '### KHẢ NĂNG TẠO BIỂU ĐỒ, HÌNH VẼ & XUẤT FILE',
+    '1. **Biểu đồ**: Khi người dùng yêu cầu vẽ biểu đồ (cột, đường, tròn, donut, radar...), hãy xuất đúng 1 khối code ```chart chứa JSON chuẩn Chart.js (không thêm comment trong JSON):',
+    '```chart',
+    '{"type":"bar","title":"Tên biểu đồ","data":{"labels":["A","B"],"datasets":[{"label":"Chỉ tiêu","data":[10,20]}]}}',
+    '```',
+    '2. **Sơ đồ / Hình minh họa vector**: Khi người dùng yêu cầu vẽ sơ đồ, lưu đồ, hình minh họa, biểu tượng, banner hoặc tạo ảnh minh họa, hãy xuất khối ```svg chứa mã `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">...</svg>` hoàn chỉnh, đẹp, màu sắc hài hòa, chữ rõ nét. (Nếu người dùng yêu cầu tạo ảnh chụp AI chân thực như Midjourney/Imagen, hãy nêu ngắn gọn 1 câu rằng khóa Gemini API miễn phí hiện chưa bật hạn mức tạo ảnh chụp AI — cần bật Billing trên Google AI Studio — rồi vẫn vẽ kèm minh họa vector SVG nếu phù hợp.)',
+    '3. **Xuất file tải về**: Khi người dùng yêu cầu xuất file (.xlsx, .csv, .doc, .txt, .md, .json, .html...), hãy xuất khối ```file:ten_file.ext chứa nội dung file (với .xlsx hoặc .csv thì dùng định dạng bảng CSV phân tách bằng dấu phẩy; với .doc thì dùng nội dung Markdown sạch).',
+    '4. Trình bày câu trả lời bằng Markdown gọn gàng (tiêu đề ngắn, gạch đầu dòng, in đậm, bảng nếu cần).',
     'Loại tác vụ: ' + taskType + '.'
   ].join('\n');
+
+  const userTextSections = [];
+  if (contextText) userTextSections.push('### NGỮ CẢNH SỐNG CỦA APP & KỸ THUẬT\n' + contextText);
+
+  const imageParts = [];
+  attachments.forEach(function (att) {
+    if (!att) return;
+    const attName = String(att.name || 'tep-dinh-kem').trim().slice(0, 100);
+    const mime = String(att.mimeType || '').trim().toLowerCase();
+    const b64 = String(att.data || '').trim();
+    const txt = String(att.textContent || '').trim();
+    if (mime.indexOf('image/') === 0 && b64 && b64.length <= 600000) {
+      imageParts.push({
+        inlineData: {
+          mimeType: mime,
+          data: b64
+        }
+      });
+    }
+    if (txt) {
+      userTextSections.push('### TỆP ĐÍNH KÈM: ' + attName + '\n' + txt.slice(0, 8000));
+    }
+  });
+
+  userTextSections.push('### CÂU HỎI\n' + effectivePrompt);
+
+  const userParts = [{ text: userTextSections.join('\n\n') }].concat(imageParts);
 
   const contents = history.slice();
   contents.push({
     role: 'user',
-    parts: [
-      {
-        text: (contextText ? '### NGỮ CẢNH SỐNG CỦA APP & KỸ THUẬT\n' + contextText + '\n\n' : '') +
-          '### CÂU HỎI\n' + prompt
-      }
-    ]
+    parts: userParts
   });
 
   const requestBody = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents: contents,
     generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 2048
+      temperature: 0.4,
+      maxOutputTokens: 4096
     }
   };
 
