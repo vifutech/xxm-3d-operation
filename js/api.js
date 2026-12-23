@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223f';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223g';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -181,7 +181,7 @@ export async function apiAskGemini({ mode, taskType, prompt, context, model, his
     context,
     model,
     history
-  });
+  }, 45000);
 }
 
 export async function apiListGeminiModels(forceRefresh = false) {

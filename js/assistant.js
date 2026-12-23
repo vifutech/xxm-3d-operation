@@ -1,6 +1,6 @@
 /**
  * XXM 3D OPERATION — Trợ lý ảo Elon Musk (Gemini Free thuần chat)
- * - Chỉ giữ các mô hình Gemini Free chạy ổn định 200 OK (Hydrogen / Helium / 3.5 Flash-Lite).
+ * - Chỉ giữ các mô hình Gemini Free chạy ổn định 200 OK (3.5 Flash-Lite / 3 Flash / 3.1 Flash-Lite / Flash-Lite Latest).
  * - Tự động đọc toàn bộ dữ liệu sống của app: Ca trực, Công việc Kanban, Tồn kho BCSX,
  *   Xe chờ & dữ liệu mở rộng từ NMBP / QLGH, kèm kiến thức máy nghiền Loesche LM 53.3+3.
  */
@@ -10,7 +10,7 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223f';
+} from './api.js?v=20261223g';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -24,7 +24,7 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223f';
+} from './config.js?v=20261223g';
 import { getNodeById, saveChatSessions, saveGeminiModel, state } from './state.js';
 
 const ragState = {
@@ -295,14 +295,20 @@ function renderChatLog() {
     return;
   }
 
-  logEl.innerHTML = ragState.messages.map((m) => `
-    <div class="chat-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}">
+  logEl.innerHTML = ragState.messages.map((m) => (
+    m.role === 'user'
+      ? `
+    <div class="chat-msg is-user">
+      <div class="chat-msg-text">${escapeHtml(m.text)}</div>
+    </div>`
+      : `
+    <div class="chat-msg is-ai">
       <div class="chat-msg-head">
-        <span class="chat-msg-meta">${escapeHtml(m.meta || (m.role === 'user' ? 'Đốc công' : 'Gemini'))}</span>
+        <span class="chat-msg-meta">${escapeHtml(m.meta || 'Gemini')}</span>
       </div>
       <div class="chat-msg-text">${escapeHtml(m.text)}</div>
-    </div>
-  `).join('');
+    </div>`
+  )).join('');
 
   logEl.scrollTop = logEl.scrollHeight;
 }
@@ -316,8 +322,11 @@ async function sendPrompt(prompt, taskType, notify) {
   const sendBtn = document.getElementById('chat-send-btn');
   if (sendBtn) sendBtn.disabled = true;
 
-  const historySnapshot = ragState.messages.slice(-8).map((m) => ({ role: m.role, text: m.text }));
-  ragState.messages.push({ role: 'user', text, meta: 'Đốc công' });
+  const historySnapshot = ragState.messages
+    .filter((m) => m && !m.isError && m.meta !== 'Thông báo lỗi' && !String(m.text || '').startsWith('Không thể kết nối Gemini:'))
+    .slice(-8)
+    .map((m) => ({ role: m.role, text: m.text }));
+  ragState.messages.push({ role: 'user', text, meta: '' });
   renderChatLog();
 
   try {
@@ -353,7 +362,8 @@ async function sendPrompt(prompt, taskType, notify) {
     ragState.messages.push({
       role: 'ai',
       text: `Không thể kết nối Gemini: ${msgVi}`,
-      meta: 'Thông báo lỗi'
+      meta: 'Thông báo lỗi',
+      isError: true
     });
     renderChatLog();
     syncActiveSessionToStore();

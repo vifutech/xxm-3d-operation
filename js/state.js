@@ -2,7 +2,7 @@
  * VICEM 3D Operational Hub — Central Reactive Store
  */
 
-import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_TELEMETRY, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js?v=20261223f';
+import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_TELEMETRY, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js?v=20261223g';
 
 function readJsonStorage(key, fallback) {
   try {
@@ -30,7 +30,7 @@ export const state = {
   kpiItems: [],
   aiSkills: readJsonStorage(STORAGE_KEYS.AI_SKILLS, null) || DEFAULT_AI_SKILLS.map((s) => ({ ...s })),
   chatSessions: readJsonStorage(STORAGE_KEYS.CHAT_SESSIONS, []),
-  geminiModel: localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || 'gemini-4-hydrogen',
+  geminiModel: localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || 'gemini-3.5-flash-lite',
   meta: {
     geminiConfigured: false,
     shift3MailDefaults: { to: '', cc: '' }
@@ -93,7 +93,7 @@ export function saveChatSessions(sessions) {
 }
 
 export function saveGeminiModel(modelId) {
-  state.geminiModel = String(modelId || 'gemini-2.5-flash').trim();
+  state.geminiModel = String(modelId || 'gemini-3.5-flash-lite').trim();
   localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, state.geminiModel);
 }
 

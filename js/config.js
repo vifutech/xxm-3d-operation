@@ -14,9 +14,10 @@ export const STORAGE_KEYS = {
 };
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Mặc định)' },
-  { id: 'gemini-4-helium', label: 'Gemini 4 Helium (Nhanh)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Tiết kiệm)' }
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Mặc định)' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (Thông minh)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ổn định)' },
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Mới nhất' }
 ];
 
 export const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8788';

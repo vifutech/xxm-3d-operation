@@ -35,9 +35,10 @@ const SHEETS = {
 };
 
 const GEMINI_FREE_MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Mặc định)' },
-  { id: 'gemini-4-helium', label: 'Gemini 4 Helium (Nhanh)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Tiết kiệm)' }
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Mặc định)' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (Thông minh)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Ổn định)' },
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Mới nhất' }
 ];
 const GEMINI_MODELS_CACHE_KEY = 'vicem_gemini_live_models_v2';
 const GEMINI_FALLBACK_MODELS = GEMINI_FREE_MODELS;
@@ -791,6 +792,10 @@ function handleBridgeSyncZFiles_(payload) {
 }
 
 function handleBridgeDiagGemini_(payload) {
+  if (payload && payload.testAssist === true) {
+    const assistRes = handleGeminiAssist_(payload, { username: 'bridge_test', displayName: 'Kiểm thử' });
+    return { ok: true, assistResult: assistRes };
+  }
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty('GEMINI_API_KEY');
   if (!apiKey) {
@@ -1105,6 +1110,48 @@ function pickReplacementModel_(models, failedModel) {
   return candidates.length > 0 ? candidates[0].id : 'gemini-3.5-flash-lite';
 }
 
+function extractGeminiAnswer_(data) {
+  const candidate = data && data.candidates && data.candidates[0];
+  const parts = candidate && candidate.content && Array.isArray(candidate.content.parts)
+    ? candidate.content.parts
+    : [];
+  const visible = parts
+    .filter(function (p) { return p && !p.thought && p.text; })
+    .map(function (p) { return String(p.text); })
+    .join('')
+    .trim();
+  if (visible) return visible;
+  return parts
+    .map(function (p) { return (p && p.text) ? String(p.text) : ''; })
+    .join('')
+    .trim();
+}
+
+function sanitizeGeminiHistory_(history) {
+  const raw = Array.isArray(history) ? history : [];
+  const normalized = [];
+  raw.forEach(function (msg) {
+    if (!msg) return;
+    if (msg.isError === true) return;
+    if (String(msg.meta || '').trim() === 'Thông báo lỗi') return;
+    const text = String(msg.text || '').trim().slice(0, 2400);
+    if (!text) return;
+    if (text.indexOf('Không thể kết nối Gemini:') === 0) return;
+    const role = (msg.role === 'ai' || msg.role === 'model') ? 'model' : 'user';
+    if (normalized.length === 0 && role !== 'user') return;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0].text = (prev.parts[0].text + '\n' + text).slice(0, 3200);
+    } else {
+      normalized.push({ role: role, parts: [{ text: text }] });
+    }
+  });
+  while (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
+    normalized.pop();
+  }
+  return normalized.slice(-10);
+}
+
 function handleGeminiAssist_(payload, user) {
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty('GEMINI_API_KEY');
@@ -1118,37 +1165,32 @@ function handleGeminiAssist_(payload, user) {
 
   const allowedIds = GEMINI_FREE_MODELS.map(function (m) { return m.id; });
   const reqModel = String(payload.model || '').trim().replace(/^models\//, '');
-  let model = allowedIds.indexOf(reqModel) >= 0 ? reqModel : 'gemini-4-hydrogen';
+  let model = allowedIds.indexOf(reqModel) >= 0 ? reqModel : 'gemini-3.5-flash-lite';
 
   const taskType = String(payload.taskType || 'qa').trim();
   const prompt = String(payload.prompt || '').trim();
   const contextText = String(payload.context || '').slice(0, 10000);
-  const history = Array.isArray(payload.history) ? payload.history.slice(-10) : [];
+  const history = sanitizeGeminiHistory_(payload.history);
 
   if (!prompt) {
     return { ok: false, code: 'INVALID_INPUT', message: 'Vui lòng nhập nội dung cần hỏi.' };
   }
 
   const systemInstruction = [
-    'Bạn là Trợ lý ảo nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
+    'Bạn là Trợ lý ảo nội bộ hỗ trợ vận hành nhà máy xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
     'Nhiệm vụ: (1) Tổng hợp, nhắc nhở công việc Kanban theo ca; (2) Tóm tắt, tra cứu chính xác số liệu sống từ các nguồn đã kết nối (BCSX ca XXM, NMBP, QLGH); (3) Hỏi đáp kỹ thuật máy nghiền LM 53.3+3.',
     'Trả lời ngắn gọn, rõ ràng, thực dụng hoàn toàn bằng tiếng Việt, ưu tiên gạch đầu dòng dễ đọc.',
     'CHỈ dùng số liệu có thật trong NGỮ CẢNH; tuyệt đối không tự bịa số đo. Nếu thiếu dữ liệu, nói rõ là chưa có số liệu.',
     'Loại tác vụ: ' + taskType + '.'
   ].join('\n');
 
-  const contents = [];
-  history.forEach(function (msg) {
-    const role = msg && msg.role === 'ai' ? 'model' : 'user';
-    const text = String((msg && msg.text) || '').trim().slice(0, 2400);
-    if (text) contents.push({ role: role, parts: [{ text: text }] });
-  });
+  const contents = history.slice();
   contents.push({
     role: 'user',
     parts: [
       {
         text: (contextText ? '### NGỮ CẢNH SỐNG CỦA APP & KỸ THUẬT\n' + contextText + '\n\n' : '') +
-          '### CÂU HỎI TỪ ĐỐC CÔNG (' + user.displayName + ')\n' + prompt
+          '### CÂU HỎI\n' + prompt
       }
     ]
   });
@@ -1158,44 +1200,60 @@ function handleGeminiAssist_(payload, user) {
     contents: contents,
     generationConfig: {
       temperature: 0.3,
-      maxOutputTokens: 1600
+      maxOutputTokens: 2048
     }
   };
 
-  // Thử model người dùng chọn trước; nếu lỗi 429/503/404 thì tự xoay vòng qua 2 model Free OK còn lại
+  // Thử model người dùng chọn trước; nếu lỗi mạng/404/429/503/500 hoặc trả rỗng thì tự xoay vòng qua các model Free OK còn lại
   const tryOrder = [model].concat(allowedIds.filter(function (id) { return id !== model; }));
   let resp = null;
+  let answer = '';
+  let lastStatus = 0;
   let rawErr = '';
+  let lastEmpty = false;
   let usedModel = model;
 
   for (let i = 0; i < tryOrder.length; i++) {
     usedModel = tryOrder[i];
-    resp = callGeminiGenerate_(apiKey, usedModel, requestBody);
-    if (resp.status >= 200 && resp.status < 300) break;
-    rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
-    if (resp.status !== 404 && resp.status !== 429 && resp.status !== 503 && resp.status !== 500) {
+    try {
+      resp = callGeminiGenerate_(apiKey, usedModel, requestBody);
+    } catch (fetchErr) {
+      lastStatus = 0;
+      rawErr = fetchErr && fetchErr.message ? String(fetchErr.message) : 'timeout';
+      continue;
+    }
+    if (resp && resp.status >= 200 && resp.status < 300) {
+      const candidateAnswer = extractGeminiAnswer_(resp.data);
+      if (candidateAnswer) {
+        answer = candidateAnswer;
+        break;
+      }
+      lastEmpty = true;
+      continue;
+    }
+    lastStatus = resp ? resp.status : 0;
+    rawErr = (resp && resp.data && resp.data.error && resp.data.error.message) || '';
+    const errLow = rawErr.toLowerCase();
+    if (lastStatus === 401 || lastStatus === 403) {
+      break;
+    }
+    if (lastStatus === 400 && errLow.indexOf('model') < 0 && errLow.indexOf('not supported') < 0) {
       break;
     }
   }
 
-  if (!resp || resp.status < 200 || resp.status >= 300) {
+  if (!answer) {
+    if (lastEmpty && (lastStatus === 0 || (lastStatus >= 200 && lastStatus < 300))) {
+      return {
+        ok: false,
+        code: 'GEMINI_EMPTY',
+        message: 'Gemini không trả về nội dung (có thể bị giới hạn an toàn hoặc quá tải). Vui lòng thử hỏi lại.'
+      };
+    }
     return {
       ok: false,
       code: 'GEMINI_ERROR',
-      message: translateGeminiErrorVi_(resp ? resp.status : 0, rawErr)
-    };
-  }
-
-  const candidate = resp.data && resp.data.candidates && resp.data.candidates[0];
-  const answer = candidate && candidate.content && candidate.content.parts
-    ? candidate.content.parts.map(function (p) { return p.text || ''; }).join('')
-    : '';
-
-  if (!answer) {
-    return {
-      ok: false,
-      code: 'GEMINI_EMPTY',
-      message: 'Gemini không trả về nội dung (có thể bị giới hạn an toàn hoặc quá tải). Vui lòng thử hỏi lại.'
+      message: translateGeminiErrorVi_(lastStatus, rawErr)
     };
   }
 
@@ -1203,7 +1261,7 @@ function handleGeminiAssist_(payload, user) {
     ok: true,
     answer: answer,
     model: usedModel,
-    usage: resp.data.usageMetadata || null
+    usage: (resp && resp.data && resp.data.usageMetadata) || null
   };
 }
 
@@ -1634,7 +1692,7 @@ function readChatSessions_(ss) {
       return {
         id: String(r[0]).trim(),
         title: String(r[1] || 'Hội thoại mới').trim(),
-        model: String(r[2] || 'gemini-2.5-flash').trim(),
+        model: String(r[2] || 'gemini-3.5-flash-lite').trim(),
         messages: Array.isArray(messages) ? messages : [],
         updatedAt: normalizeDateTimeCell_(r[4]),
         updatedBy: String(r[5] || '').trim()
@@ -1656,7 +1714,7 @@ function handleSaveChatSession_(payload, user) {
     const s = payload.session || {};
     const id = String(s.id || ('CHT-' + Utilities.getUuid().slice(0, 8).toUpperCase())).trim();
     const title = String(s.title || 'Hội thoại mới').trim().slice(0, 120);
-    const model = String(s.model || 'gemini-2.5-flash').trim();
+    const model = String(s.model || 'gemini-3.5-flash-lite').trim();
     const msgs = Array.isArray(s.messages) ? s.messages.slice(-40) : [];
     const jsonStr = JSON.stringify(msgs).slice(0, 45000);
     const now = new Date().toISOString();
