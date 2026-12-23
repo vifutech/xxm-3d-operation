@@ -1674,17 +1674,19 @@ textarea {
 }
 
 .chat-msg {
-  padding: 10px 13px;
+  padding: 9px 12px;
   border-radius: 12px;
   font-size: 0.83rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
+  line-height: 1.48;
   word-break: break-word;
 }
 
 .chat-msg.is-user {
   align-self: flex-end;
-  max-width: 88%;
+  width: fit-content;
+  max-width: 82%;
+  padding: 8px 12px;
+  line-height: 1.42;
   background: rgba(0, 229, 255, 0.14);
   border: 1px solid rgba(0, 229, 255, 0.35);
 }
@@ -3830,6 +3832,36 @@ textarea {
   width: min(820px, calc(100vw - 24px));
 }
 
+.drawer-edge-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 12;
+  touch-action: none;
+}
+
+.drawer-edge-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 44px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.35);
+  transition: background 0.15s, height 0.15s;
+}
+
+.drawer-edge-resizer:hover::after,
+.drawer-edge-resizer.is-dragging::after {
+  background: var(--accent-cyan);
+  height: 76px;
+}
+
 .assistant-drawer-head {
   display: flex;
   align-items: center;
@@ -4322,7 +4354,8 @@ textarea {
     padding: 7px 10px;
   }
   .chat-history-sidebar,
-  .chat-sidebar-resizer {
+  .chat-sidebar-resizer,
+  .drawer-edge-resizer {
     display: none;
   }
   .skill-layout {

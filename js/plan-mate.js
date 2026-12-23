@@ -8,7 +8,7 @@
  * - Lưu nháp cục bộ trên localStorage của từng máy (vicem_hub_plan_mate_v3).
  */
 
-import { escapeHtml, refreshIcons } from './config.js?v=20261223o';
+import { escapeHtml, refreshIcons } from './config.js?v=20261223p';
 
 const STORAGE_KEY = 'vicem_hub_plan_mate_v3';
 
@@ -884,6 +884,33 @@ export function buildPlanMateContext(promptText = '') {
       if (Number.isFinite(val) && val >= 0 && val <= 15.5) {
         const pre = calcFlyAsh({ ...inp.flyAsh, emptyM: val });
         lines.push(`- [KẾT QUẢ TÍNH CHUẨN TỪ CÔNG THỨC APP CHO SILO TRO BAY (trống ${val} m)]: Cao đống liệu = ${fmt(pre.matH, 2)} m | V trụ = ${fmt(pre.vCyl, 0)} m³ | V nón cụt = ${fmt(pre.vCone, 0)} m³ | Tổng V = ${fmt(pre.totalV, 0)} m³ | Khối lượng = ${fmt(pre.mass, 0)} tấn`);
+      }
+    }
+  }
+
+  if (/(xi\s*măng|silo\s*[abcde])/.test(q)) {
+    const mm = q.match(/(\d+(?:[.,]\d+)?)\s*(cm|m)?/);
+    if (mm && /(đều|tất cả|mọi|các ngăn)/.test(q)) {
+      let val = Number(mm[1].replace(',', '.'));
+      if (mm[2] === 'cm') val /= 100;
+      if (Number.isFinite(val) && val >= 0 && val <= 45) {
+        const pre = calcCement({
+          ...inp.cement,
+          e1: val, a1: val, a2: val, b1: val, b2: val, c1: val, c2: val, d1: val, d2: val
+        });
+        lines.push(`- [KẾT QUẢ TÍNH CHUẨN TỪ CÔNG THỨC APP CHO SILO XI MĂNG (tất cả ngăn = ${val} m)]: Silo E (PCB40) = ${fmt(pre.silos.E.mass, 0)} tấn | Silo A (PCB40) = ${fmt(pre.silos.A.mass, 0)} tấn | Silo B (XCN) = ${fmt(pre.silos.B.mass, 0)} tấn | Silo C (XCN) = ${fmt(pre.silos.C.mass, 0)} tấn | Silo D (C150) = ${fmt(pre.silos.D.mass, 0)} tấn | PCB40 = ${fmt(pre.pcb40, 0)} tấn | XCN = ${fmt(pre.xcn, 0)} tấn | C150 = ${fmt(pre.c150, 0)} tấn | Tổng tồn = ${fmt(pre.total, 0)} tấn`);
+      }
+    }
+  }
+
+  if (/clinker/.test(q)) {
+    const mm = q.match(/(\d+(?:[.,]\d+)?)\s*(cm|m)?/);
+    if (mm && /(đều|tất cả|7 điểm|mọi)/.test(q)) {
+      let val = Number(mm[1].replace(',', '.'));
+      if (mm[2] === 'cm') val /= 100;
+      if (Number.isFinite(val) && val >= 0 && val <= 45) {
+        const pre = calcClinker({ ...inp.clinker, points: [val, val, val, val, val, val, val] });
+        lines.push(`- [KẾT QUẢ TÍNH CHUẨN TỪ CÔNG THỨC APP CHO SILO CLINKER (7 điểm đều = ${val} m)]: Htb trống = ${fmt(pre.htb, 2)} m | Thể tích = ${fmt(pre.volume, 0)} m³ | Khối lượng = ${pre.emptyFlag ? 'HẾT CLINKER' : `${fmt(pre.mass, 0)} tấn`} | Tỷ lệ đầy = ${fmt(pre.fillPct, 1)}%`);
       }
     }
   }

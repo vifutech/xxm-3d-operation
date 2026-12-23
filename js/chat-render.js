@@ -5,7 +5,7 @@
  *   ```file:ten_file.ext (tải .xlsx/.csv/.doc/.txt/.md/.json/.html), bảng Markdown (tải Excel).
  */
 
-import { escapeHtml } from './config.js?v=20261223o';
+import { escapeHtml } from './config.js?v=20261223p';
 
 const CHART_PALETTE = [
   '#38bdf8', '#22c55e', '#f59e0b', '#a855f7',
@@ -108,7 +108,9 @@ function sanitizeSvg(rawSvg) {
 
 function renderInlineMarkdown(text) {
   const codeTokens = [];
-  let s = String(text || '').replace(/`([^`\n]+)`/g, (_, code) => {
+  let s = String(text || '')
+    .replace(/\$([^$\n]{1,36})\$/g, (_, expr) => expr.replace(/[_^{}\\]/g, '').trim())
+    .replace(/`([^`\n]+)`/g, (_, code) => {
     const idx = codeTokens.length;
     codeTokens.push(`<code class="chat-inline-code">${escapeHtml(code)}</code>`);
     return `\uE000CODE${idx}\uE001`;

@@ -10,8 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223o';
-import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223o';
+} from './api.js?v=20261223p';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223p';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -25,8 +25,8 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223o';
-import { buildPlanMateContext } from './plan-mate.js?v=20261223o';
+} from './config.js?v=20261223p';
+import { buildPlanMateContext } from './plan-mate.js?v=20261223p';
 import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {
@@ -470,30 +470,16 @@ function renderChatLog() {
       const filesHtml = Array.isArray(m.files) && m.files.length > 0
         ? `<div class="chat-user-files">${m.files.map((f) => `<span class="chat-user-file-tag">${f.isImage ? '🖼' : '📄'} ${escapeHtml(f.name)}</span>`).join('')}</div>`
         : '';
-      return `
-    <div class="chat-msg is-user">
-      ${filesHtml}
-      <div class="chat-msg-text">${escapeHtml(m.text)}</div>
-    </div>`;
+      return `<div class="chat-msg is-user">${filesHtml}<div class="chat-msg-text">${escapeHtml(m.text)}</div></div>`;
     }
     const showActions = !m.isError && m.meta !== 'Thông báo lỗi';
     const contentHtml = showActions
       ? `<div class="chat-msg-md">${renderChatMarkdown(m.text, idx)}</div>`
       : `<div class="chat-msg-text">${escapeHtml(m.text)}</div>`;
     const actionsHtml = showActions
-      ? `<div class="chat-msg-actions">
-          <button type="button" class="chat-chip-btn js-copy-msg" data-msg-idx="${idx}">Sao chép</button>
-          <button type="button" class="chat-chip-btn js-word-msg" data-msg-idx="${idx}">Xuất Word</button>
-        </div>`
+      ? `<div class="chat-msg-actions"><button type="button" class="chat-chip-btn js-copy-msg" data-msg-idx="${idx}">Sao chép</button><button type="button" class="chat-chip-btn js-word-msg" data-msg-idx="${idx}">Xuất Word</button></div>`
       : '';
-    return `
-    <div class="chat-msg is-ai${showActions ? '' : ' is-error-msg'}">
-      <div class="chat-msg-head">
-        <span class="chat-msg-meta">${escapeHtml(m.meta || 'Gemini')}</span>
-      </div>
-      ${contentHtml}
-      ${actionsHtml}
-    </div>`;
+    return `<div class="chat-msg is-ai${showActions ? '' : ' is-error-msg'}"><div class="chat-msg-head"><span class="chat-msg-meta">${escapeHtml(m.meta || 'Gemini')}</span></div>${contentHtml}${actionsHtml}</div>`;
   }).join('');
 
   hydrateChatArtifacts(logEl, ragState.messages, ragState.notify);
@@ -644,6 +630,60 @@ export function initAssistantBindings({ notify, closeModal }) {
     const lbl = (getModelList().find((m) => m.id === e.target.value) || {}).label || e.target.value;
     if (notify) notify(`Đã chuyển sang ${lbl}`);
   });
+
+  // Kéo cạnh trái để mở rộng / thu hẹp cả bảng chat tổng
+  const drawerEl = document.getElementById('assistant-drawer');
+  const drawerResizerEl = document.getElementById('assistant-drawer-resizer');
+  const DRAWER_W_KEY = 'vicem_hub_assistant_drawer_w';
+  const applyDrawerWidth = (px, persist = false) => {
+    if (!drawerEl || window.innerWidth <= 720) return;
+    const maxW = Math.max(460, window.innerWidth - 24);
+    const w = Math.max(460, Math.min(maxW, Math.round(px)));
+    drawerEl.style.width = `${w}px`;
+    if (persist) {
+      try { localStorage.setItem(DRAWER_W_KEY, String(w)); } catch {}
+    }
+  };
+  try {
+    const savedDW = Number(localStorage.getItem(DRAWER_W_KEY));
+    if (Number.isFinite(savedDW) && savedDW >= 460) applyDrawerWidth(savedDW, false);
+  } catch {}
+  window.addEventListener('resize', () => {
+    if (!drawerEl) return;
+    if (window.innerWidth <= 720) drawerEl.style.width = '';
+    else if (drawerEl.style.width) applyDrawerWidth(parseFloat(drawerEl.style.width) || 820, false);
+  });
+  if (drawerResizerEl && drawerEl) {
+    let dDragging = false;
+    let dStartX = 0;
+    let dStartW = 820;
+    drawerResizerEl.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      dDragging = true;
+      dStartX = e.clientX;
+      dStartW = drawerEl.getBoundingClientRect().width || 820;
+      drawerResizerEl.classList.add('is-dragging');
+      document.body.style.userSelect = 'none';
+      try { drawerResizerEl.setPointerCapture(e.pointerId); } catch {}
+    });
+    drawerResizerEl.addEventListener('pointermove', (e) => {
+      if (!dDragging) return;
+      // Drawer bám mép phải nên kéo sang trái (clientX giảm) sẽ mở rộng bảng
+      applyDrawerWidth(dStartW + (dStartX - e.clientX), false);
+    });
+    const endDrawerDrag = () => {
+      if (!dDragging) return;
+      dDragging = false;
+      drawerResizerEl.classList.remove('is-dragging');
+      document.body.style.userSelect = '';
+      applyDrawerWidth(drawerEl.getBoundingClientRect().width || 820, true);
+    };
+    drawerResizerEl.addEventListener('pointerup', endDrawerDrag);
+    drawerResizerEl.addEventListener('pointercancel', endDrawerDrag);
+    drawerResizerEl.addEventListener('dblclick', () => {
+      applyDrawerWidth(Math.min(820, window.innerWidth - 24), true);
+    });
+  }
 
   const sidebarEl = document.getElementById('chat-history-sidebar');
   const resizerEl = document.getElementById('chat-sidebar-resizer');

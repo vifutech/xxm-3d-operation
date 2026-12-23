@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223o';
+} from './api.js?v=20261223p';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223o';
+} from './assistant.js?v=20261223p';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,16 +34,16 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223o';
+} from './config.js?v=20261223p';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223o';
-import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261223o';
-import { VicemScene3D } from './scene3d.js?v=20261223o';
+} from './kanban.js?v=20261223p';
+import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261223p';
+import { VicemScene3D } from './scene3d.js?v=20261223p';
 import {
   clearSession,
   emit,
