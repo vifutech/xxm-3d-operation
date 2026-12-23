@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261223g" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261223g" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261223h" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261223h" />
 
   <script type="importmap">
     {
@@ -274,6 +274,25 @@
           <span class="brand-title">XXM 3D OPERATION</span>
           <span class="brand-sub">Quản lý điều hành</span>
         </div>
+        <div class="mobile-panels-wrap">
+          <button id="mobile-panels-btn" type="button" class="btn btn-sm" aria-expanded="false" aria-haspopup="true" title="Chọn bảng hiển thị">
+            <i data-lucide="layers" class="ic-cyan"></i>
+            <span>Bảng</span>
+            <i data-lucide="chevron-down"></i>
+          </button>
+          <div id="mobile-panels-menu" class="mobile-panels-menu glass-strong hidden" role="menu">
+            <button type="button" class="mobile-panel-opt" data-toggle-panel="sidebar" role="menuitem">
+              <i data-lucide="clipboard-list" class="ic-blue"></i>
+              <span class="mp-label">Tổng quan công việc</span>
+              <span id="mp-state-sidebar" class="mp-active-dot hidden" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="mobile-panel-opt" data-toggle-panel="telemetry" role="menuitem">
+              <i data-lucide="warehouse" class="ic-cyan"></i>
+              <span class="mp-label">Quản lý tồn</span>
+              <span id="mp-state-telemetry" class="mp-active-dot hidden" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="header-center">
@@ -285,25 +304,6 @@
       </div>
 
       <nav class="header-actions">
-        <div class="mobile-panels-wrap">
-          <button id="mobile-panels-btn" type="button" class="btn btn-sm" aria-expanded="false" aria-haspopup="true" title="Chọn bảng hiển thị">
-            <i data-lucide="layers" class="ic-cyan"></i>
-            <span>Bảng</span>
-            <i data-lucide="chevron-down"></i>
-          </button>
-          <div id="mobile-panels-menu" class="mobile-panels-menu glass-strong hidden" role="menu">
-            <button type="button" class="mobile-panel-opt" data-toggle-panel="sidebar" role="menuitem">
-              <i data-lucide="clipboard-list" class="ic-blue"></i>
-              <span class="mp-label">Tổng quan công việc</span>
-              <span id="mp-state-sidebar" class="mp-state">Đóng</span>
-            </button>
-            <button type="button" class="mobile-panel-opt" data-toggle-panel="telemetry" role="menuitem">
-              <i data-lucide="warehouse" class="ic-cyan"></i>
-              <span class="mp-label">Quản lý tồn</span>
-              <span id="mp-state-telemetry" class="mp-state">Đóng</span>
-            </button>
-          </div>
-        </div>
         <button id="open-kanban-btn" type="button" class="btn btn-sm">
           <i data-lucide="layout-dashboard" class="ic-cyan"></i>
           <span class="btn-label-hide-sm">Kanban</span>
@@ -509,28 +509,26 @@
   <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK (GEMINI FREE ĐỌC DỮ LIỆU SỐNG)         -->
   <!-- ===================================================================== -->
   <section id="assistant-drawer" class="drawer is-assistant-gemini glass-strong hidden" aria-label="Trợ lý ảo Elon Musk">
-    <div class="drawer-head">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+    <div class="drawer-head assistant-drawer-head">
+      <div class="assistant-head-brand">
         <button id="chat-history-toggle-btn" type="button" class="btn btn-icon btn-sm" title="Ẩn/hiện lịch sử hội thoại">
           <i data-lucide="panel-left" class="ic-cyan"></i>
         </button>
-        <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" style="width:38px;height:38px" />
-        <div style="min-width:0">
-          <h2 style="font-size:0.98rem"><span>Elon Musk</span></h2>
-          <p class="drawer-sub" style="font-size:0.71rem">Trợ lý Gemini</p>
+        <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" />
+        <div class="assistant-brand-meta">
+          <h2><span>Elon Musk</span></h2>
+          <p class="drawer-sub">Trợ lý Gemini</p>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:7px;flex-shrink:0">
-        <select id="assistant-model-select" class="select" style="width:auto;max-width:216px;padding:5px 9px;font-size:0.75rem" title="Chọn mô hình Gemini">
-          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Mặc định)</option>
-          <option value="gemini-3-flash-preview">Gemini 3 Flash (Thông minh)</option>
-          <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Ổn định)</option>
-          <option value="gemini-flash-lite-latest">Gemini Flash-Lite Mới nhất</option>
-        </select>
-        <button type="button" class="btn btn-icon btn-ghost" data-close="assistant-drawer" title="Đóng">
-          <i data-lucide="x" class="ic-red"></i>
-        </button>
-      </div>
+      <select id="assistant-model-select" class="select assistant-model-select" title="Chọn mô hình Gemini">
+        <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Mặc định)</option>
+        <option value="gemini-3-flash-preview">Gemini 3 Flash (Thông minh)</option>
+        <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Ổn định)</option>
+        <option value="gemini-flash-lite-latest">Gemini Flash-Lite Mới nhất</option>
+      </select>
+      <button type="button" class="btn btn-icon btn-ghost assistant-close-btn" data-close="assistant-drawer" title="Đóng">
+        <i data-lucide="x" class="ic-red"></i>
+      </button>
     </div>
 
     <div class="assistant-shell">
@@ -549,7 +547,7 @@
         <div class="assistant-pane">
           <div id="chat-log" class="chat-log"></div>
           <div class="chat-composer">
-            <textarea id="chat-input" class="textarea" rows="2" placeholder="Hỏi về máy nghiền LM 53.3+3, công việc ca hoặc số liệu tồn kho, xe chờ..."></textarea>
+            <textarea id="chat-input" class="textarea" rows="2" aria-label="Nhập nội dung trò chuyện"></textarea>
             <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Nói bằng giọng nói">
               <i data-lucide="mic" class="ic-cyan"></i>
             </button>
@@ -978,6 +976,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261223g"></script>
+  <script type="module" src="./js/main.js?v=20261223h"></script>
 </body>
 </html>

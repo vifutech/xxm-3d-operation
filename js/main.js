@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223g';
+} from './api.js?v=20261223h';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223g';
+} from './assistant.js?v=20261223h';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,15 +34,15 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223g';
+} from './config.js?v=20261223h';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223g';
-import { VicemScene3D } from './scene3d.js?v=20261223g';
+} from './kanban.js?v=20261223h';
+import { VicemScene3D } from './scene3d.js?v=20261223h';
 import {
   clearSession,
   emit,
@@ -978,14 +978,12 @@ function syncMobilePanelsMenu() {
   const tpOpen = Boolean(tp && !tp.classList.contains('hidden'));
   const stSb = document.getElementById('mp-state-sidebar');
   const stTp = document.getElementById('mp-state-telemetry');
-  if (stSb) {
-    stSb.textContent = sbOpen ? 'Đang mở' : 'Đóng';
-    stSb.classList.toggle('is-open', sbOpen);
-  }
-  if (stTp) {
-    stTp.textContent = tpOpen ? 'Đang mở' : 'Đóng';
-    stTp.classList.toggle('is-open', tpOpen);
-  }
+  const optSb = document.querySelector('[data-toggle-panel="sidebar"]');
+  const optTp = document.querySelector('[data-toggle-panel="telemetry"]');
+  stSb?.classList.toggle('hidden', !sbOpen);
+  stTp?.classList.toggle('hidden', !tpOpen);
+  optSb?.classList.toggle('is-open', sbOpen);
+  optTp?.classList.toggle('is-open', tpOpen);
 }
 
 function initDraggableElonWidget() {

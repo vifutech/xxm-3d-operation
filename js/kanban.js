@@ -2,8 +2,8 @@
  * XXM 3D OPERATION — 3-Column Drag & Drop Kanban + Visual Date Picker
  */
 
-import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js?v=20261223g';
-import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatErrorVi, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons, sortTasksOrdered, sourceLabelVi } from './config.js?v=20261223g';
+import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js?v=20261223h';
+import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatErrorVi, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons, sortTasksOrdered, sourceLabelVi } from './config.js?v=20261223h';
 import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
