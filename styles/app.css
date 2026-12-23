@@ -2335,7 +2335,7 @@ textarea {
   position: fixed;
   top: 82px;
   right: 14px;
-  width: 300px;
+  width: 356px;
   max-height: calc(100vh - 184px);
   z-index: 25;
   border-radius: var(--radius-md);
@@ -3408,7 +3408,7 @@ textarea {
     width: 224px;
   }
   .right-telemetry-panel {
-    width: 256px;
+    width: 310px;
   }
 }
 

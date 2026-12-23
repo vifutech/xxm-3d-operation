@@ -10,8 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223m';
-import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223m';
+} from './api.js?v=20261223n';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223n';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -25,7 +25,7 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223m';
+} from './config.js?v=20261223n';
 import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {

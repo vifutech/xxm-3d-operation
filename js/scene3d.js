@@ -1610,7 +1610,6 @@ export class VicemScene3D {
     el.className = 'node-label';
     el.style.setProperty('--node-color', node.color || '#3b82f6');
     el.dataset.nodeId = node.id;
-    const isMill = node.id === 'khu-nghien';
     el.innerHTML = `
       <div class="node-label-top">
         <span class="node-label-name">
@@ -1623,7 +1622,6 @@ export class VicemScene3D {
         <span>Tác vụ hoàn thành</span>
         <strong class="js-ratio">0/0</strong>
       </div>
-      ${isMill ? `<div style="margin-top:4px;font-size:0.66rem;color:#4ade80;font-weight:600">● PC40 / PCB40</div>` : ''}
       <div class="node-progress-bar">
         <div class="node-progress-fill" style="width:0%"></div>
       </div>
