@@ -13,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223a';
+} from './api.js?v=20261223b';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -33,7 +33,7 @@ import {
   initVicemLogos,
   isTaskOverdue,
   refreshIcons
-} from './config.js?v=20261223a';
+} from './config.js?v=20261223b';
 import {
   initKanbanBindings,
   moveTaskWithSync,
@@ -41,7 +41,7 @@ import {
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223a';
+} from './kanban.js?v=20261223b';
 import { VicemScene3D } from './scene3d.js';
 import {
   clearSession,
@@ -200,7 +200,7 @@ function renderShiftAndCoreHud() {
         </div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${Array.isArray(q.troBayByNpp) && q.troBayByNpp.length ? `(${q.troBayByNpp.map((n) => `${escapeHtml(n.name)}: ${fmtInt(n.canLan1 || 0)}/${fmtInt(n.daXepLuot || 0)}`).join(' • ')})` : (q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : '')}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtInt(q.xeChoClinker)}</strong> xe ${q.clinkerDetail ? `(${escapeHtml(q.clinkerDetail)})` : ''}</div>
-        <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe ${q.xiMangDetail ? `(${escapeHtml(q.xiMangDetail)})` : ''}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe chờ bãi ${q.xiMangTongNhaMay != null ? `• Trong NM: <strong>${fmtInt(q.xiMangTongNhaMay)}</strong>` : ''} ${q.xiMangDangNhan ? `(Đang nhận: ${fmtInt(q.xiMangDangNhan)})` : ''} ${q.xiMangDetail ? `• ${escapeHtml(q.xiMangDetail)}` : ''}</div>
       </div>
     `;
   }
@@ -328,7 +328,7 @@ function renderTelemetryPanel() {
           </div>
           <span class="tele-q-val">${fmtInt(q.xeChoClinker)}<span class="tele-unit">xe</span></span>
         </div>
-        <div class="inv-queue-card is-blue">
+        <div class="inv-queue-card is-blue" title="${escapeHtml(q.xiMangPlantDetail ? `Tổng trong NM: ${fmtInt(q.xiMangTongNhaMay)} xe (${q.xiMangPlantDetail}) • Đang nhận: ${fmtInt(q.xiMangDangNhan || 0)}` : '')}">
           <span class="inv-q-icon"><i data-lucide="package"></i></span>
           <div class="tele-q-info">
             <span class="tele-q-name">Nhận Xi măng</span>

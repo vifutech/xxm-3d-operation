@@ -1470,7 +1470,9 @@ def collect_qlgh_telemetry(
                     v["call"] = call_dt
 
         lot_vehs: List[Dict[str, Any]] = []
+        plant_vehs: List[Dict[str, Any]] = []
         bay_cnt = 0
+        called_cnt = 0
         exit_cnt = 0
         plant_cnt = 0
         wait_mins: List[float] = []
@@ -1479,6 +1481,7 @@ def collect_qlgh_telemetry(
             st = v["status"]
             if st != "RECEIVED":
                 plant_cnt += 1
+                plant_vehs.append(v)
 
             wb_in = v["wbIn"]
             if st in ("RECEIVING", "PRINTING") and wb_in is not None:
@@ -1489,21 +1492,29 @@ def collect_qlgh_telemetry(
 
             if st == "PRINTED":
                 exit_cnt += 1
+            elif st == "PRINTING":
+                bay_cnt += 1
             elif st == "RECEIVING":
-                if v["hasBay"]:
-                    bay_cnt += 1
+                call_dt = v["call"]
+                is_called = (not v["bulk"]) and (not v["suspect"]) and (call_dt is not None) and (wb_in is not None) and (call_dt >= wb_in)
+                if is_called:
+                    called_cnt += 1
                 else:
-                    call_dt = v["call"]
-                    is_called = (not v["bulk"]) and (not v["suspect"]) and (call_dt is not None) and (wb_in is not None) and (call_dt >= wb_in)
-                    if not is_called:
-                        lot_vehs.append(v)
+                    lot_vehs.append(v)
 
         bao_cnt = sum(1 for x in lot_vehs if not x["bulk"])
         xa_cnt = sum(1 for x in lot_vehs if x["bulk"])
         lot_tons = sum(x["tons"] for x in lot_vehs)
 
+        plant_bao = sum(1 for x in plant_vehs if not x["bulk"])
+        plant_xa = sum(1 for x in plant_vehs if x["bulk"])
+        plant_tons = sum(x["tons"] for x in plant_vehs)
+
         over_180 = sum(1 for m in wait_mins if m >= 180.0)
         avg_min = round(sum(wait_mins) / len(wait_mins)) if wait_mins else 0
+
+        def _fmt_t(val: float) -> str:
+            return f"{val:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " t"
 
         q["xeChoXiMang"] = len(lot_vehs)
         q["xiMangTongNhaMay"] = plant_cnt
@@ -1511,8 +1522,19 @@ def collect_qlgh_telemetry(
         q["xiMangChoCanRa"] = exit_cnt
         q["xiMangCho180p"] = over_180
         q["xiMangChoTB"] = _fmt_dur_vn(avg_min) if wait_mins else "0'"
-        tons_str = f"{lot_tons:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " t"
-        q["xiMangDetail"] = f"Bao {bao_cnt} • Xá {xa_cnt} • {tons_str}"
+        q["xiMangPlantDetail"] = f"Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)}"
+        if len(lot_vehs) > 0:
+            q["xiMangDetail"] = f"Bao {bao_cnt} • Xá {xa_cnt} • {_fmt_t(lot_tons)}"
+        elif bay_cnt > 0 or plant_cnt > 0:
+            parts_alt = []
+            if bay_cnt > 0:
+                parts_alt.append(f"Đang nhận: {bay_cnt}")
+            elif called_cnt > 0:
+                parts_alt.append(f"Đã gọi: {called_cnt}")
+            parts_alt.append(f"NM {plant_cnt} (Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)})")
+            q["xiMangDetail"] = " • ".join(parts_alt)
+        else:
+            q["xiMangDetail"] = "Không có xe trong bãi"
 
         snap_lbl = snap_dt.strftime("%H:%M") if snap_dt else "--:--"
         portal_info["status"] = "ok"
