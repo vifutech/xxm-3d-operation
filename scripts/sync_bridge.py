@@ -2036,7 +2036,7 @@ def run_sync_cycle(
             nmbp_ok = (cur_portals.get("nmbp") or {}).get("status") == "ok"
             qlgh_ok = (cur_portals.get("qlgh") or {}).get("status") == "ok"
             nmbp_keys = ("xeChoTroBay", "troBayByNpp", "troBayDetail", "xeChoClinker", "clinkerHt1", "clinkerBan", "clinkerDetail")
-            qlgh_keys = ("xeChoXiMang", "xiMangDetail", "xiMangTongNhaMay", "xiMangDangNhan", "xiMangChoCanRa", "xiMangCho180p", "xiMangChoTB")
+            qlgh_keys = ("xeChoXiMang", "xiMangDetail", "xiMangPlantDetail", "xiMangTongNhaMay", "xiMangDangNhan", "xiMangChoCanRa", "xiMangCho180p", "xiMangChoTB")
             merged_q: Dict[str, Any] = dict(prev_q)
             for k in nmbp_keys:
                 if nmbp_ok:
@@ -2126,18 +2126,15 @@ def make_bridge_handler(config: Dict[str, Any], config_path: Path, state_path: P
                 return
             is_local = self._is_local_request()
             if self.path.startswith("/api/health"):
-                tabs = get_cdp_tabs(cdp_port)
                 st_data = load_json(state_path, {})
                 self._send_json(200, {
                     "ok": True,
                     "remote": not is_local,
+                    "zeroChrome": True,
                     "cdpPort": cdp_port,
-                    "headless": bool(config.get("headless_browser", True)),
-                    "cdpOnline": len(tabs) > 0,
-                    "openPortals": {
-                        k: any(dom in (t.get("url") or "").lower() for t in tabs if t.get("type") == "page")
-                        for k, dom in [("xhq", "xhq.vicemhatien.vn"), ("nmbp", "nmbp.vicemhatien.vn"), ("qlgh", "qlgh.vicemhatien.com.vn")]
-                    },
+                    "headless": True,
+                    "cdpOnline": False,
+                    "openPortals": {"bcsx": True, "nmbp": True, "qlgh": True},
                     "lastTelemetry": st_data.get("last_telemetry") or None,
                 })
                 return

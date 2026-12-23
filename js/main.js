@@ -13,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223b';
+} from './api.js?v=20261223c';
 import {
   appendAssistantLog,
   initAssistantBindings,
@@ -22,7 +22,7 @@ import {
   openShift3ConfirmModal,
   runAiTaskWorkflow,
   submitVoiceQuery
-} from './assistant.js';
+} from './assistant.js?v=20261223c';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -33,7 +33,7 @@ import {
   initVicemLogos,
   isTaskOverdue,
   refreshIcons
-} from './config.js?v=20261223b';
+} from './config.js?v=20261223c';
 import {
   initKanbanBindings,
   moveTaskWithSync,
@@ -41,8 +41,8 @@ import {
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223b';
-import { VicemScene3D } from './scene3d.js';
+} from './kanban.js?v=20261223c';
+import { VicemScene3D } from './scene3d.js?v=20261223c';
 import {
   clearSession,
   emit,
@@ -83,8 +83,53 @@ const OVERLAY_IDS = [
   'skill-modal',
   'mail-confirm-modal',
   'portal-connect-modal',
-  'settings-modal'
+  'settings-modal',
+  'confirm-delete-modal'
 ];
+
+let pendingDeleteTask = null;
+let pendingDeleteCallback = null;
+
+function confirmDeleteTask(task, onAfterDelete = null) {
+  if (!task || !task.id) return;
+  pendingDeleteTask = task;
+  pendingDeleteCallback = typeof onAfterDelete === 'function' ? onAfterDelete : null;
+  const titleEl = document.getElementById('confirm-delete-title');
+  if (titleEl) titleEl.textContent = task.title || task.id;
+  const okBtn = document.getElementById('confirm-delete-ok');
+  if (okBtn) okBtn.disabled = false;
+  openOverlay('confirm-delete-modal', false);
+  setTimeout(() => document.getElementById('confirm-delete-cancel')?.focus(), 20);
+}
+
+function initGlassSpotlight() {
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  const SELECTOR = '.glass-fx, .sidebar-kpi, .sidebar-dept-card, .inv-clinker-card, .inv-cem-card, .inv-queue-card, .task-card, .node-stat-pill, .stat-box, .portal-connect-row, .settings-card';
+  let rafPending = false;
+  let lastTarget = null;
+  let lastX = 0;
+  let lastY = 0;
+
+  document.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'touch') return;
+    const card = ev.target instanceof Element ? ev.target.closest(SELECTOR) : null;
+    if (!card) return;
+    lastTarget = card;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      if (!lastTarget) return;
+      const rect = lastTarget.getBoundingClientRect();
+      lastTarget.style.setProperty('--x', `${(lastX - rect.left).toFixed(1)}px`);
+      lastTarget.style.setProperty('--y', `${(lastY - rect.top).toFixed(1)}px`);
+    });
+  }, { passive: true });
+}
 
 function updateBackdrop() {
   const backdrop = document.getElementById('overlay-backdrop');
@@ -658,18 +703,11 @@ function renderNodeDrawer(nodeId) {
         });
       });
       listEl.querySelectorAll('.js-nd-del').forEach((btn) => {
-        btn.addEventListener('click', async (ev) => {
+        btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const taskId = btn.getAttribute('data-task-id');
-          if (!taskId) return;
-          try {
-            await apiDeleteTask(taskId);
-            state.tasks = state.tasks.filter((t) => t.id !== taskId);
-            emit('tasks');
-            notify('Đã xóa công việc.');
-          } catch (err) {
-            notify(`Lỗi xóa việc: ${err.message}`, 'error');
-          }
+          const task = state.tasks.find((t) => t.id === taskId);
+          if (task) confirmDeleteTask(task);
         });
       });
       listEl.querySelectorAll('.js-nd-next').forEach((btn) => {
@@ -810,6 +848,7 @@ function syncSettingsUi() {
   const piVal = document.getElementById('setting-pitch-val');
   const pd = document.getElementById('setting-particles');
   const uInfo = document.getElementById('setting-user-info');
+  const uHandle = document.getElementById('setting-user-handle');
 
   if (ar) ar.checked = Boolean(state.settings.autoRotate);
   if (sp) sp.value = String(state.settings.rotateSpeed);
@@ -819,8 +858,13 @@ function syncSettingsUi() {
   if (pd) pd.value = state.settings.particleDensity || 'medium';
   if (uInfo) {
     uInfo.textContent = state.user
-      ? `${state.user.displayName} (${state.demoMode ? 'Chế độ mô phỏng' : state.user.username})`
+      ? (state.user.displayName || state.user.username)
       : 'Chưa đăng nhập';
+  }
+  if (uHandle) {
+    uHandle.textContent = state.user
+      ? (state.demoMode ? 'Mô phỏng' : `@${state.user.username}`)
+      : '';
   }
 }
 
@@ -854,20 +898,30 @@ function syncSceneSidebarOffset() {
   const sidebar = document.getElementById('left-sidebar');
   const telePanel = document.getElementById('right-telemetry-panel');
   const appShell = document.getElementById('app-shell');
+  const isMobile = window.innerWidth <= 768;
   let leftInset = 0;
   let rightInset = 0;
-  if (sidebar && !sidebar.classList.contains('hidden') && window.innerWidth > 720) {
-    const rect = sidebar.getBoundingClientRect();
-    leftInset = Math.max(0, Math.round(rect.right));
-  }
-  if (telePanel && !telePanel.classList.contains('hidden') && window.innerWidth > 1080) {
-    const rect = telePanel.getBoundingClientRect();
-    if (rect.width > 0) rightInset = Math.max(0, Math.round(window.innerWidth - rect.left));
+  let bottomInset = 0;
+
+  if (isMobile) {
+    if (telePanel && !telePanel.classList.contains('hidden')) {
+      const rect = telePanel.getBoundingClientRect();
+      if (rect.height > 0) bottomInset = Math.round(rect.height + 10);
+    }
+  } else {
+    if (sidebar && !sidebar.classList.contains('hidden')) {
+      const rect = sidebar.getBoundingClientRect();
+      leftInset = Math.max(0, Math.round(rect.right));
+    }
+    if (telePanel && !telePanel.classList.contains('hidden')) {
+      const rect = telePanel.getBoundingClientRect();
+      if (rect.width > 0) rightInset = Math.max(0, Math.round(window.innerWidth - rect.left));
+    }
   }
   if (appShell) {
     appShell.style.setProperty('--sidebar-half-offset', `${Math.round((leftInset - rightInset) / 2)}px`);
   }
-  scene3d?.setViewportInsets(leftInset, rightInset);
+  scene3d?.setViewportInsets(leftInset, rightInset, bottomInset);
 }
 
 let bootQueueRefreshInFlight = false;
@@ -908,6 +962,13 @@ async function refreshLiveQueuesOnBoot() {
 async function enterAppAndLoadData() {
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
+
+  if (window.innerWidth <= 768) {
+    document.getElementById('left-sidebar')?.classList.add('hidden');
+    document.getElementById('sidebar-expand-btn')?.classList.remove('hidden');
+    document.getElementById('right-telemetry-panel')?.classList.remove('hidden');
+    document.getElementById('telemetry-expand-btn')?.classList.add('hidden');
+  }
 
   initSceneIfNeeded();
   requestAnimationFrame(syncSceneSidebarOffset);
@@ -985,6 +1046,37 @@ function bindGlobalUi() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeAllOverlays();
+  });
+
+  // Compact Delete Task Confirmation Modal
+  document.getElementById('confirm-delete-cancel')?.addEventListener('click', () => {
+    pendingDeleteTask = null;
+    pendingDeleteCallback = null;
+    closeOverlay('confirm-delete-modal');
+  });
+  document.getElementById('confirm-delete-ok')?.addEventListener('click', async () => {
+    const task = pendingDeleteTask;
+    const cb = pendingDeleteCallback;
+    if (!task) {
+      closeOverlay('confirm-delete-modal');
+      return;
+    }
+    const okBtn = document.getElementById('confirm-delete-ok');
+    if (okBtn) okBtn.disabled = true;
+    try {
+      await apiDeleteTask(task.id);
+      state.tasks = state.tasks.filter((t) => t.id !== task.id);
+      emit('tasks');
+      pendingDeleteTask = null;
+      pendingDeleteCallback = null;
+      closeOverlay('confirm-delete-modal');
+      if (cb) cb();
+      notify('Đã xóa công việc.');
+    } catch (err) {
+      notify(`Lỗi xóa việc: ${err.message}`, 'error');
+    } finally {
+      if (okBtn) okBtn.disabled = false;
+    }
   });
 
   // Left Sidebar controls
@@ -1157,6 +1249,7 @@ function bindGlobalUi() {
     notify,
     openModalBackdrop: updateBackdrop,
     closeModal: closeOverlay,
+    onRequestDelete: confirmDeleteTask,
     onAiTaskTrigger: async (task) => runAiTaskWorkflow(task, {
       notify,
       openAssistant: async () => {
@@ -1315,9 +1408,11 @@ function bindGlobalUi() {
     btn.classList.add('is-racing');
     try {
       saveApiUrl(apiUrl);
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const carWaitMs = reducedMotion ? 300 : 2000;
       const [res] = await Promise.all([
         apiLogin(username, password),
-        new Promise((r) => setTimeout(r, 1350))
+        new Promise((r) => setTimeout(r, carWaitMs))
       ]);
       state.demoMode = false;
       saveSession(res.token, res.user);
@@ -1371,6 +1466,7 @@ async function bootstrapApp() {
   if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
   if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
   initVicemLogos();
+  initGlassSpotlight();
   registerStoreListeners();
   bindGlobalUi();
   refreshIcons();

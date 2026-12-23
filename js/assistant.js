@@ -11,8 +11,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js';
-import { escapeHtml, estimateTokens, formatDateVn, getCurrentShiftInfo, getTodayIso, refreshIcons } from './config.js';
+} from './api.js?v=20261223c';
+import { escapeHtml, estimateTokens, formatDateVn, getCurrentShiftInfo, getTodayIso, refreshIcons } from './config.js?v=20261223c';
 import { getSkillById, saveChatSessions, saveGeminiModel, state } from './state.js';
 
 const ragState = {

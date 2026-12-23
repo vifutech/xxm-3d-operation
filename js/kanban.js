@@ -2,13 +2,14 @@
  * XXM 3D OPERATION — 3-Column Drag & Drop Kanban + Visual Date Picker
  */
 
-import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js';
-import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons } from './config.js';
+import { apiDeleteSkill, apiDeleteTask, apiMoveTask, apiUpsertSkill, apiUpsertTask } from './api.js?v=20261223c';
+import { KANBAN_COLUMNS, escapeHtml, formatDueDisplay, formatMailTag, getTodayIso, isTaskOverdue, refreshIcons } from './config.js?v=20261223c';
 import { emit, getNodeById, getSkillById, saveAiSkills, state } from './state.js';
 
 let draggedTaskId = null;
 let aiTriggerHandler = null;
 let aiViewResultHandler = null;
+let deleteRequestHandler = null;
 
 function aiActionLabel(action) {
   const skill = getSkillById(action);
@@ -419,17 +420,21 @@ export function renderKanbanBoard(onMoveToast) {
   });
 
   board.querySelectorAll('.js-delete-task').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', () => {
       const taskId = btn.getAttribute('data-task-id');
-      if (!taskId) return;
-      try {
-        await apiDeleteTask(taskId);
+      const task = state.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      if (typeof deleteRequestHandler === 'function') {
+        deleteRequestHandler(task);
+        return;
+      }
+      apiDeleteTask(taskId).then(() => {
         state.tasks = state.tasks.filter((t) => t.id !== taskId);
         emit('tasks');
         if (onMoveToast) onMoveToast('Đã xóa công việc.');
-      } catch (err) {
+      }).catch((err) => {
         if (onMoveToast) onMoveToast(`Lỗi xóa việc: ${err.message}`, 'error');
-      }
+      });
     });
   });
 
@@ -566,9 +571,10 @@ export function openTaskModal(task = null, defaultNodeId = null, lockNode = fals
   setTimeout(() => document.getElementById('task-title')?.focus(), 40);
 }
 
-export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAiTaskTrigger, onViewAiResult }) {
+export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAiTaskTrigger, onViewAiResult, onRequestDelete }) {
   aiTriggerHandler = onAiTaskTrigger || null;
   aiViewResultHandler = onViewAiResult || null;
+  deleteRequestHandler = onRequestDelete || null;
 
   document.getElementById('task-ai-enabled')?.addEventListener('change', (e) => {
     document.getElementById('task-ai-options')?.classList.toggle('hidden', !e.target.checked);
@@ -732,17 +738,21 @@ export function initKanbanBindings({ notify, openModalBackdrop, closeModal, onAi
     }
   });
 
-  document.getElementById('task-delete-btn')?.addEventListener('click', async () => {
+  document.getElementById('task-delete-btn')?.addEventListener('click', () => {
     const id = document.getElementById('task-id').value.trim();
-    if (!id) return;
-    try {
-      await apiDeleteTask(id);
+    const task = state.tasks.find((t) => t.id === id);
+    if (!task) return;
+    if (typeof deleteRequestHandler === 'function') {
+      deleteRequestHandler(task, () => closeModal('task-modal'));
+      return;
+    }
+    apiDeleteTask(id).then(() => {
       state.tasks = state.tasks.filter((t) => t.id !== id);
       emit('tasks');
       closeModal('task-modal');
       notify('Đã xóa công việc.');
-    } catch (err) {
+    }).catch((err) => {
       notify(`Lỗi xóa việc: ${err.message}`, 'error');
-    }
+    });
   });
 }

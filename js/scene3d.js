@@ -508,13 +508,19 @@ export class VicemScene3D {
     this.targetLeftInset = 0;
     this.rightInset = 0;
     this.targetRightInset = 0;
+    this.bottomInset = 0;
+    this.targetBottomInset = 0;
     this.topInset = 82;
     this.userZoomed = false;
 
     this.isDragging = false;
     this.dragMoved = false;
     this.lastPointer = { x: 0, y: 0 };
+    this.activePointers = new Map();
+    this.lastPinchDist = 0;
     this.pointerNdc = new THREE.Vector2(-99, -99);
+    this.pointerDirty = false;
+    this.pointerIsTouch = false;
     this.hoveredNodeId = null;
     this.selectedNodeId = null;
     this.hoveredCore = false;
@@ -526,6 +532,8 @@ export class VicemScene3D {
     this.disposed = false;
     this.rafId = 0;
     this.projVec = new THREE.Vector3();
+    this._tmpWorldPos = new THREE.Vector3();
+    this._tmpPt = new THREE.Vector3();
 
     this._initRenderer();
     this._initScene();
@@ -976,9 +984,10 @@ export class VicemScene3D {
   _computeIdealDistance(count) {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const availW = Math.max(320, w - this.targetLeftInset - this.targetRightInset);
-    const availH = Math.max(320, h - this.topInset - 44);
-    const fill = 0.8; // Chiếm ~80% vùng hiển thị trống ở giữa
+    const isMobile = w <= 768;
+    const availW = Math.max(260, w - this.targetLeftInset - this.targetRightInset);
+    const availH = Math.max(240, h - this.topInset - this.targetBottomInset - (isMobile ? 22 : 44));
+    const fill = isMobile ? 0.78 : 0.8; // Chiếm ~80% vùng hiển thị trống ở giữa
 
     const ringR = this._computeRadius(Math.max(count, 1));
     // Bán kính bao gồm cả bệ đỡ, trụ cao và nhãn 2D
@@ -994,7 +1003,7 @@ export class VicemScene3D {
     const distForH = sceneHalfH / (Math.tan(vFov / 2) * availRatioH * fill);
     const distForW = sceneHalfW / (Math.tan(hFov / 2) * availRatioW * fill);
 
-    return THREE.MathUtils.clamp(Math.max(distForH, distForW), 28, 56);
+    return THREE.MathUtils.clamp(Math.max(distForH, distForW), 28, isMobile ? 74 : 56);
   }
 
   _fitToViewport(immediate = false) {
@@ -1662,10 +1671,32 @@ export class VicemScene3D {
     this.targetRingYaw += delta;
   }
 
+  _disposeSubtree(root) {
+    root.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (obj.isSprite && mat.map && mat.map !== this.sphereStarTex) {
+            mat.map.dispose();
+          }
+          if (typeof mat.dispose === 'function') mat.dispose();
+        });
+      }
+    });
+  }
+
   _clearCarouselNodes() {
-    this.nodeGroups.forEach((g) => this.carouselGroup.remove(g));
+    this.nodeGroups.forEach((g) => {
+      this._disposeSubtree(g);
+      this.carouselGroup.remove(g);
+    });
     while (this.connectorGroup.children.length > 0) {
-      this.connectorGroup.remove(this.connectorGroup.children[0]);
+      const child = this.connectorGroup.children[0];
+      this._disposeSubtree(child);
+      this.connectorGroup.remove(child);
     }
     this.nodeGroups = [];
     this.meteors = [];
@@ -1681,7 +1712,24 @@ export class VicemScene3D {
     this._onResize = () => this._handleResize();
     window.addEventListener('resize', this._onResize);
 
+    this._onVisibilityChange = () => {
+      if (!document.hidden && !this.disposed && !this.rafId) {
+        this.clock.getDelta();
+        this._animate();
+      }
+    };
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+
     this._onPointerDown = (e) => {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.pointerIsTouch = e.pointerType === 'touch';
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.isDragging = false;
+        this.dragMoved = true;
+        return;
+      }
       this.isDragging = true;
       this.dragMoved = false;
       this.lastPointer.x = e.clientX;
@@ -1689,9 +1737,30 @@ export class VicemScene3D {
     };
 
     this._onPointerMove = (e) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      this.pointerIsTouch = e.pointerType === 'touch';
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this.lastPinchDist > 0) {
+          this.userZoomed = true;
+          this.targetCameraDistance = THREE.MathUtils.clamp(
+            this.targetCameraDistance + (this.lastPinchDist - dist) * 0.08,
+            14,
+            74
+          );
+        }
+        this.lastPinchDist = dist;
+        return;
+      }
+
       const rect = dom.getBoundingClientRect();
       this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.pointerDirty = !this.pointerIsTouch;
 
       if (this.isDragging) {
         const dx = e.clientX - this.lastPointer.x;
@@ -1709,7 +1778,13 @@ export class VicemScene3D {
       }
     };
 
-    this._onPointerUp = () => {
+    this._onPointerUp = (e) => {
+      if (e && this.activePointers.has(e.pointerId)) {
+        this.activePointers.delete(e.pointerId);
+      }
+      if (this.activePointers.size < 2) {
+        this.lastPinchDist = 0;
+      }
       if (!this.isDragging) return;
       this.isDragging = false;
       if (!this.dragMoved) this._handleClickPick();
@@ -1721,13 +1796,14 @@ export class VicemScene3D {
       this.targetCameraDistance = THREE.MathUtils.clamp(
         this.targetCameraDistance + e.deltaY * 0.018,
         14,
-        58
+        74
       );
     };
 
     dom.addEventListener('pointerdown', this._onPointerDown);
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
     dom.addEventListener('wheel', this._onWheel, { passive: false });
   }
 
@@ -1747,7 +1823,10 @@ export class VicemScene3D {
   }
 
   _updateHoverRaycast() {
-    if (this.isDragging) return;
+    if (this.isDragging || this.pointerIsTouch || !this.pointerDirty) return;
+    this.pointerDirty = false;
+    const backdrop = document.getElementById('overlay-backdrop');
+    if (backdrop && !backdrop.classList.contains('hidden')) return;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObjects(this.pickables, false);
     const hitData = hits.length ? hits[0].object.userData || {} : {};
@@ -1765,16 +1844,21 @@ export class VicemScene3D {
   }
 
   setLeftInset(px) {
-    this.setViewportInsets(px, this.targetRightInset);
+    this.setViewportInsets(px, this.targetRightInset, this.targetBottomInset);
   }
 
-  setViewportInsets(leftPx, rightPx) {
+  setViewportInsets(leftPx, rightPx, bottomPx = 0) {
     this.targetLeftInset = Math.max(0, Number(leftPx) || 0);
     this.targetRightInset = Math.max(0, Number(rightPx) || 0);
-    const firstSnap = (this.leftInset === 0 && this.targetLeftInset > 0) || (this.rightInset === 0 && this.targetRightInset > 0);
+    this.targetBottomInset = Math.max(0, Number(bottomPx) || 0);
+    const firstSnap =
+      (this.leftInset === 0 && this.targetLeftInset > 0) ||
+      (this.rightInset === 0 && this.targetRightInset > 0) ||
+      (this.bottomInset === 0 && this.targetBottomInset > 0);
     if (firstSnap) {
       this.leftInset = this.targetLeftInset;
       this.rightInset = this.targetRightInset;
+      this.bottomInset = this.targetBottomInset;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this._applyCameraFrustum(w, h);
@@ -1784,9 +1868,9 @@ export class VicemScene3D {
 
   _applyCameraFrustum(w, h) {
     if (!w || !h) return;
-    // Căn chính giữa cả ngang (mép ngoài sidebar trái -> mép trái bảng XHQ phải) và dọc
+    // Căn chính giữa cả ngang (mép ngoài sidebar trái -> mép trái bảng Quản lý tồn phải) và dọc (tránh panel đáy mobile)
     const offsetX = (this.rightInset - this.leftInset) * 0.5;
-    const offsetY = -(this.topInset - 36) * 0.5;
+    const offsetY = (this.bottomInset - this.topInset + 24) * 0.5;
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
     this.camera.updateProjectionMatrix();
   }
@@ -1822,7 +1906,8 @@ export class VicemScene3D {
 
       const x = (this.projVec.x * 0.5 + 0.5) * w;
       const y = (-this.projVec.y * 0.5 + 0.5) * h;
-      const isFront = grp.getWorldPosition(new THREE.Vector3()).z >= -1.0;
+      grp.getWorldPosition(this._tmpWorldPos);
+      const isFront = this._tmpWorldPos.z >= -1.0;
 
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       el.style.opacity = isFront ? '1' : '0.78';
@@ -1835,9 +1920,11 @@ export class VicemScene3D {
 
   _animate() {
     if (this.disposed) return;
+    if (document.hidden) {
+      this.rafId = 0;
+      return;
+    }
     this.rafId = requestAnimationFrame(() => this._animate());
-
-    if (document.hidden) return;
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const elapsed = this.clock.elapsedTime;
@@ -1849,9 +1936,14 @@ export class VicemScene3D {
     this.ringYaw += (this.targetRingYaw - this.ringYaw) * 0.1;
     this.cameraDistance += (this.targetCameraDistance - this.cameraDistance) * 0.1;
     this.cameraPitchRad += (this.targetPitchRad - this.cameraPitchRad) * 0.1;
-    if (Math.abs(this.targetLeftInset - this.leftInset) > 0.25 || Math.abs(this.targetRightInset - this.rightInset) > 0.25) {
+    if (
+      Math.abs(this.targetLeftInset - this.leftInset) > 0.25 ||
+      Math.abs(this.targetRightInset - this.rightInset) > 0.25 ||
+      Math.abs(this.targetBottomInset - this.bottomInset) > 0.25
+    ) {
       this.leftInset += (this.targetLeftInset - this.leftInset) * 0.16;
       this.rightInset += (this.targetRightInset - this.rightInset) * 0.16;
+      this.bottomInset += (this.targetBottomInset - this.bottomInset) * 0.16;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this._applyCameraFrustum(w, h);
@@ -1884,7 +1976,8 @@ export class VicemScene3D {
     this.meteors.forEach((m) => {
       const rawT = (m.phase + elapsed * m.speed) % 1;
       const headT = m.direction === 1 ? rawT : 1 - rawT;
-      m.head.position.copy(m.curve.getPoint(headT));
+      m.curve.getPoint(headT, this._tmpPt);
+      m.head.position.copy(this._tmpPt);
 
       const edgeFade = Math.sin(rawT * Math.PI);
       m.head.material.opacity = Math.max(0.15, edgeFade);
@@ -1897,7 +1990,8 @@ export class VicemScene3D {
         } else {
           dot.visible = true;
           const pt = m.direction === 1 ? tr : 1 - tr;
-          dot.position.copy(m.curve.getPoint(pt));
+          m.curve.getPoint(pt, this._tmpPt);
+          dot.position.copy(this._tmpPt);
           dot.material.opacity = Math.max(0.06, (1 - idx / m.trail.length) * 0.72 * edgeFade);
         }
       });
@@ -1932,9 +2026,13 @@ export class VicemScene3D {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    this._clearCarouselNodes();
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -6,20 +6,35 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, getTodayIso } from './config.js';
+import { LOCAL_BRIDGE_URL, getTodayIso } from './config.js?v=20261223c';
 import { state } from './state.js';
 
-async function postAppsScript(payload) {
+let refreshingTunnelPromise = null;
+
+async function postAppsScript(payload, timeoutMs = 30000) {
   const url = state.apiUrl;
   if (!url) {
     throw new Error('Chưa nhập URL Google Apps Script Web App.');
   }
-  const resp = await fetch(url, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let resp;
+  try {
+    resp = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Quá thời gian chờ phản hồi Apps Script.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!resp.ok) {
     throw new Error(`Lỗi kết nối Apps Script (HTTP ${resp.status})`);
@@ -244,25 +259,68 @@ async function fetchSingleBridge(baseUrl, path, options = {}, timeoutMs = 8000, 
       signal: controller.signal
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    if (!resp.ok) {
+      const err = new Error(data.error || `HTTP ${resp.status}`);
+      err.status = resp.status;
+      throw err;
+    }
     return data;
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemote = false) {
+async function refreshRemoteBridgeFromServer() {
+  if (!state.token || state.demoMode || !state.apiUrl) return false;
+  if (!refreshingTunnelPromise) {
+    refreshingTunnelPromise = postAppsScript({ action: 'bootstrap', token: state.token }, 12000)
+      .then((data) => {
+        if (data && data.remoteBridge && data.remoteBridge.url && data.remoteBridge.token) {
+          state.remoteBridge = data.remoteBridge;
+          return true;
+        }
+        return false;
+      })
+      .catch(() => false)
+      .finally(() => { refreshingTunnelPromise = null; });
+  }
+  return refreshingTunnelPromise;
+}
+
+function isLocalhostPage() {
   try {
-    return await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, Math.min(timeoutMs, 4500));
+    const h = String(window.location.hostname || '').toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '';
+  } catch {
+    return false;
+  }
+}
+
+async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemote = false) {
+  const localTimeout = isLocalhostPage() ? Math.min(timeoutMs, 4500) : Math.min(timeoutMs, 900);
+  try {
+    return await fetchSingleBridge(LOCAL_BRIDGE_URL, path, options, localTimeout);
   } catch (localErr) {
     const remoteUrl = state.remoteBridge && state.remoteBridge.url;
     const remoteToken = state.remoteBridge && state.remoteBridge.token;
     if (!allowRemote || !remoteUrl || !remoteToken) {
       throw localErr;
     }
-    return await fetchSingleBridge(remoteUrl, path, options, timeoutMs, {
-      'X-Bridge-Token': remoteToken
-    });
+    try {
+      return await fetchSingleBridge(remoteUrl, path, options, timeoutMs, {
+        'X-Bridge-Token': remoteToken
+      });
+    } catch (remoteErr) {
+      const updated = await refreshRemoteBridgeFromServer();
+      const nextUrl = state.remoteBridge && state.remoteBridge.url;
+      const nextToken = state.remoteBridge && state.remoteBridge.token;
+      if (!updated || !nextUrl || !nextToken || (nextUrl === remoteUrl && nextToken === remoteToken)) {
+        throw remoteErr;
+      }
+      return await fetchSingleBridge(nextUrl, path, options, timeoutMs, {
+        'X-Bridge-Token': nextToken
+      });
+    }
   }
 }
 
