@@ -5,7 +5,7 @@
  *   ```file:ten_file.ext (tải .xlsx/.csv/.doc/.txt/.md/.json/.html), bảng Markdown (tải Excel).
  */
 
-import { escapeHtml } from './config.js?v=20261223l';
+import { escapeHtml } from './config.js?v=20261223m';
 
 const CHART_PALETTE = [
   '#38bdf8', '#22c55e', '#f59e0b', '#a855f7',

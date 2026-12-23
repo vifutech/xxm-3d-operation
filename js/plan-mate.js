@@ -8,7 +8,7 @@
  * - Lưu nháp cục bộ trên localStorage của từng máy (vicem_hub_plan_mate_v3).
  */
 
-import { escapeHtml, refreshIcons } from './config.js?v=20261223l';
+import { escapeHtml, refreshIcons } from './config.js?v=20261223m';
 
 const STORAGE_KEY = 'vicem_hub_plan_mate_v3';
 
@@ -412,6 +412,15 @@ function updatePlanMateOutputs() {
   setBar(body, 'ado', r.fillPct);
 }
 
+function renderLegend(showCalc = true) {
+  return `
+    <div class="pm-legend" aria-hidden="true">
+      <span class="pm-legend-item"><i class="pm-swatch is-input"></i>Ô nhập số</span>
+      ${showCalc ? '<span class="pm-legend-item"><i class="pm-swatch is-calc"></i>Kết quả tự tính</span>' : ''}
+    </div>
+  `;
+}
+
 function renderClinkerTab() {
   const inp = pmState.inputs.clinker;
   const r = calcClinker(inp);
@@ -426,9 +435,9 @@ function renderClinkerTab() {
     const p2 = i2 >= 0 ? r.points[i2] : null;
     return `
       <tr>
-        <td class="pm-c-key"><strong>${p1.key}</strong></td>
+        <td class="pm-c-key is-center"><strong>${p1.key}</strong></td>
         <td class="pm-c-in"><input ${inputAttrs(`clinker.points.${i1}`, inp.points[i1])} /></td>
-        <td class="pm-c-key">${p2 ? `<strong>${p2.key}</strong>` : '<span class="pm-na">—</span>'}</td>
+        <td class="pm-c-key is-center">${p2 ? `<strong>${p2.key}</strong>` : '<span class="pm-na">—</span>'}</td>
         <td class="pm-c-in">${p2 ? `<input ${inputAttrs(`clinker.points.${i2}`, inp.points[i2])} />` : '<span class="pm-na">—</span>'}</td>
       </tr>
     `;
@@ -449,13 +458,15 @@ function renderClinkerTab() {
       </div>
     </div>
 
+    ${renderLegend(false)}
     <div class="pm-tbl-wrap is-amber">
       <table class="pm-tbl is-clinker">
+        <colgroup><col style="width:15%"><col style="width:35%"><col style="width:15%"><col style="width:35%"></colgroup>
         <thead>
           <tr>
-            <th>Điểm</th>
+            <th class="is-center">Điểm</th>
             <th class="is-num">Đo (m)</th>
-            <th>Điểm</th>
+            <th class="is-center">Điểm</th>
             <th class="is-num">Đo (m)</th>
           </tr>
         </thead>
@@ -466,6 +477,7 @@ function renderClinkerTab() {
     <details class="pm-params-details">
       <summary>Thông số phụ (Cục nặng &amp; Dung trọng)</summary>
       <table class="pm-tbl is-params">
+        <colgroup><col style="width:28%"><col style="width:22%"><col style="width:28%"><col style="width:22%"></colgroup>
         <tbody>
           <tr>
             <td>Cục nặng (m)</td>
@@ -495,8 +507,8 @@ function renderCementTab() {
     const d = r.silos[s.id];
     return `
       <tr class="pm-silo-row ${s.cls}">
-        <td class="pm-c-key"><strong>${s.id}</strong></td>
-        <td><span class="pm-grade-dot ${s.cls}">${s.grade}</span></td>
+        <td class="pm-c-key is-center"><strong>${s.id}</strong></td>
+        <td class="is-center"><span class="pm-grade-dot ${s.cls}">${s.grade}</span></td>
         <td class="pm-c-in"><input ${inputAttrs(`cement.${s.k1}`, inp[s.k1])} /></td>
         <td class="pm-c-in">${s.k2 ? `<input ${inputAttrs(`cement.${s.k2}`, inp[s.k2])} />` : '<span class="pm-na">—</span>'}</td>
         <td class="pm-c-out is-strong" data-pm-out="cem-m-${s.id}">${d.hasInput ? fmt(d.mass, 0) : '--'}</td>
@@ -517,12 +529,14 @@ function renderCementTab() {
       </div>
     </div>
 
+    ${renderLegend(true)}
     <div class="pm-tbl-wrap is-cyan">
       <table class="pm-tbl is-cement">
+        <colgroup><col style="width:44px"><col style="width:62px"><col style="width:24%"><col style="width:24%"><col></colgroup>
         <thead>
           <tr>
-            <th>Silo</th>
-            <th>Loại</th>
+            <th class="is-center">Silo</th>
+            <th class="is-center">Loại</th>
             <th class="is-num">Ngăn 1</th>
             <th class="is-num">Ngăn 2</th>
             <th class="is-num">Tấn</th>
@@ -535,6 +549,7 @@ function renderCementTab() {
     <details class="pm-params-details">
       <summary>Thông số phụ (Cục nặng &amp; Dung trọng)</summary>
       <table class="pm-tbl is-params">
+        <colgroup><col style="width:28%"><col style="width:22%"><col style="width:28%"><col style="width:22%"></colgroup>
         <tbody>
           <tr>
             <td>Cục nặng (m)</td>
@@ -572,15 +587,17 @@ function renderFlyAshTab() {
       </div>
     </div>
 
+    ${renderLegend(true)}
     <div class="pm-tbl-wrap is-green">
-      <table class="pm-tbl">
+      <table class="pm-tbl is-kv">
+        <colgroup><col><col style="width:124px"></colgroup>
         <thead>
           <tr><th>Hạng mục</th><th class="is-num">Giá trị</th></tr>
         </thead>
         <tbody>
           <tr>
             <td>Số mét trống (m) <span class="pm-off">• H=${fmt(r.hopperH, 1)}m</span></td>
-            <td class="pm-c-in" style="width:104px"><input ${inputAttrs('flyAsh.emptyM', inp.emptyM)} /></td>
+            <td class="pm-c-in"><input ${inputAttrs('flyAsh.emptyM', inp.emptyM)} /></td>
           </tr>
           <tr>
             <td>Hình trụ (H = <span data-pm-out="fa-cyl-h">${r.hasInput ? `${fmt(r.hCyl, 2)} m` : '--'}</span>)</td>
@@ -601,6 +618,7 @@ function renderFlyAshTab() {
     <details class="pm-params-details">
       <summary>Thông số phụ (Dung trọng &amp; Độ ẩm)</summary>
       <table class="pm-tbl is-params">
+        <colgroup><col style="width:28%"><col style="width:22%"><col style="width:28%"><col style="width:22%"></colgroup>
         <tbody>
           <tr>
             <td>Dung trọng</td>
@@ -632,15 +650,17 @@ function renderAdoTab() {
       </div>
     </div>
 
+    ${renderLegend(true)}
     <div class="pm-tbl-wrap is-blue">
-      <table class="pm-tbl">
+      <table class="pm-tbl is-kv">
+        <colgroup><col><col style="width:124px"></colgroup>
         <thead>
           <tr><th>Hạng mục</th><th class="is-num">Giá trị</th></tr>
         </thead>
         <tbody>
           <tr>
             <td>Mức dầu (m) <span class="pm-off">• tối đa ${fmt(r.maxH, 2)}m</span></td>
-            <td class="pm-c-in" style="width:110px"><input ${inputAttrs('ado.a', inp.a)} /></td>
+            <td class="pm-c-in"><input ${inputAttrs('ado.a', inp.a)} /></td>
           </tr>
           <tr>
             <td>Thể tích nhiệt độ thường</td>
@@ -657,6 +677,7 @@ function renderAdoTab() {
     <details class="pm-params-details">
       <summary>Thông số bồn &amp; hiệu chuẩn (R, L, Vcf, D15°C)</summary>
       <table class="pm-tbl is-params">
+        <colgroup><col style="width:28%"><col style="width:22%"><col style="width:28%"><col style="width:22%"></colgroup>
         <tbody>
           <tr>
             <td>Bán kính R (m)</td>
