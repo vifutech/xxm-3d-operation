@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261223i" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261223i" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261223j" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261223j" />
 
   <script type="importmap">
     {
@@ -293,6 +293,10 @@
               <span class="mp-label">Quản lý tồn</span>
               <span id="mp-state-telemetry" class="mp-active-dot hidden" aria-hidden="true"></span>
             </button>
+            <button type="button" class="mobile-panel-opt" id="mobile-open-plan-mate-btn" role="menuitem">
+              <i data-lucide="calculator" class="ic-green"></i>
+              <span class="mp-label">Kiểm kê silo &amp; dầu</span>
+            </button>
           </div>
         </div>
       </div>
@@ -359,6 +363,9 @@
           </div>
         </div>
         <div class="inv-head-actions">
+          <button id="open-plan-mate-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Kiểm kê silo & dầu (Plan Mate)">
+            <i data-lucide="calculator" class="ic-green"></i>
+          </button>
           <button id="open-portals-btn" type="button" class="btn btn-icon btn-sm btn-ghost" title="Tài khoản & kết nối ngầm (BCSX / NMBP / QLGH)">
             <i data-lucide="key-round" class="ic-yellow"></i>
           </button>
@@ -395,6 +402,13 @@
       </div>
       <span class="elon-orb-label">Elon Musk</span>
     </div>
+
+    <!-- Standalone Mobile Shift Pill (Bottom-Left on <= 768px) -->
+    <button id="mobile-shift-pill" type="button" class="shift-pill mobile-shift-pill glass-panel" title="Xem ca trực & Quản lý tồn">
+      <span id="mobile-live-dot" class="live-dot"></span>
+      <strong id="mobile-shift-name">Ca --</strong>
+      <span id="mobile-shift-clock">--:--</span>
+    </button>
 
     <!-- Gesture Hint -->
     <div class="viewport-hint glass-panel">
@@ -566,6 +580,36 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 6B. DRAWER: PLAN MATE — KIỂM KÊ SILO & DẦU ADO (ĐỘC LẬP TỪNG MÁY)     -->
+  <!-- ===================================================================== -->
+  <section id="plan-mate-drawer" class="drawer is-plan-mate glass-strong hidden" aria-label="Kiểm kê Silo & Dầu">
+    <div class="drawer-head pm-head">
+      <div style="min-width:0">
+        <h2><i data-lucide="calculator" class="ic-green"></i><span>Kiểm kê silo &amp; dầu</span></h2>
+        <p class="drawer-sub">Tính chuẩn Google Sheet • Hoạt động độc lập từng máy</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <button id="pm-copy-btn" type="button" class="btn btn-icon btn-sm" title="Sao chép kết quả">
+          <i data-lucide="copy" class="ic-cyan"></i>
+        </button>
+        <button id="pm-reset-btn" type="button" class="btn btn-icon btn-sm" title="Khôi phục số đo mặc định">
+          <i data-lucide="rotate-ccw" class="ic-yellow"></i>
+        </button>
+        <button type="button" class="btn btn-icon btn-ghost" data-close="plan-mate-drawer" title="Đóng">
+          <i data-lucide="x" class="ic-red"></i>
+        </button>
+      </div>
+    </div>
+    <div class="pm-tabs" role="tablist">
+      <button type="button" class="pm-tab is-active" data-pm-tab="clinker" role="tab">Clinker</button>
+      <button type="button" class="pm-tab" data-pm-tab="cement" role="tab">Xi măng</button>
+      <button type="button" class="pm-tab" data-pm-tab="flyAsh" role="tab">Tro bay</button>
+      <button type="button" class="pm-tab" data-pm-tab="ado" role="tab">Dầu ADO</button>
+    </div>
+    <div id="plan-mate-body" class="drawer-body pm-body"></div>
   </section>
 
   <!-- ===================================================================== -->
@@ -983,6 +1027,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261223i"></script>
+  <script type="module" src="./js/main.js?v=20261223j"></script>
 </body>
 </html>

@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223i';
+} from './api.js?v=20261223j';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223i';
+} from './assistant.js?v=20261223j';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,15 +34,16 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223i';
+} from './config.js?v=20261223j';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223i';
-import { VicemScene3D } from './scene3d.js?v=20261223i';
+} from './kanban.js?v=20261223j';
+import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261223j';
+import { VicemScene3D } from './scene3d.js?v=20261223j';
 import {
   clearSession,
   emit,
@@ -79,6 +80,7 @@ const OVERLAY_IDS = [
   'core-drawer',
   'kanban-drawer',
   'assistant-drawer',
+  'plan-mate-drawer',
   'task-modal',
   'skill-modal',
   'mail-confirm-modal',
@@ -203,11 +205,18 @@ function renderShiftAndCoreHud() {
   if (hName) hName.textContent = shift.name;
   if (hClock) hClock.textContent = clock;
 
+  const mName = document.getElementById('mobile-shift-name');
+  const mClock = document.getElementById('mobile-shift-clock');
+  if (mName) mName.textContent = shift.name;
+  if (mClock) mClock.textContent = clock;
+
   const p = (state.telemetry && state.telemetry.portals) || {};
   const bcsxSt = (p.bcsx || p.xhq)?.status;
   const hasWarn = [bcsxSt, p.nmbp?.status, p.qlgh?.status].some((st) => st && st !== 'ok' && st !== 'unknown');
   const liveDot = document.getElementById('header-live-dot');
   if (liveDot) liveDot.classList.toggle('is-warn', hasWarn);
+  const mLiveDot = document.getElementById('mobile-live-dot');
+  if (mLiveDot) mLiveDot.classList.toggle('is-warn', hasWarn);
 
   // Core Drawer detail
   const shiftCards = document.getElementById('core-shift-cards');
@@ -1335,9 +1344,21 @@ function bindGlobalUi() {
   });
 
   // Header & Core Triggers
-  document.getElementById('core-status-pill')?.addEventListener('click', () => {
+  const openCoreDrawer = () => {
     renderShiftAndCoreHud();
     openOverlay('core-drawer', true);
+  };
+  document.getElementById('core-status-pill')?.addEventListener('click', openCoreDrawer);
+  document.getElementById('mobile-shift-pill')?.addEventListener('click', openCoreDrawer);
+  initPlanMateBindings({ notify });
+  document.getElementById('open-plan-mate-btn')?.addEventListener('click', () => {
+    openPlanMateDrawer();
+    openOverlay('plan-mate-drawer', true);
+  });
+  document.getElementById('mobile-open-plan-mate-btn')?.addEventListener('click', () => {
+    closeMpMenu();
+    openPlanMateDrawer();
+    openOverlay('plan-mate-drawer', true);
   });
   document.getElementById('open-kanban-btn')?.addEventListener('click', () => {
     renderKanbanFilters();

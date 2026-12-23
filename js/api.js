@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223i';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223j';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -227,6 +227,16 @@ export async function apiDeleteChatSession(sessionId) {
     action: 'delete_chat_session',
     token: state.token,
     sessionId
+  });
+}
+
+export async function apiCalcPlanMate(tab, inputs) {
+  if (state.demoMode) return { ok: true, tab, localOnly: true };
+  return postAppsScript({
+    action: 'calc_plan_mate',
+    token: state.token,
+    tab,
+    inputs
   });
 }
 
