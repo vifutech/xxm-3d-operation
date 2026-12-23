@@ -1434,22 +1434,26 @@ def collect_qlgh_telemetry(
         snap_dt = _parse_qlgh_ts(data.get("snapshot"))
 
         # Gộp các dòng đơn hàng theo từng xe (ln["key"]) giống hệt yard3d.js
+        # Dùng vehStatus cấp xe + thứ tự ưu tiên trạng thái để tránh xe 2 đơn bị gán nhầm trạng thái dòng đầu
+        status_rank = {"RECEIVED": 5, "PRINTED": 4, "PRINTING": 3, "RECEIVING": 2, "GATE": 1, "": 0}
         vehicles: Dict[str, Dict[str, Any]] = {}
         for ln in lines:
             vkey = str(ln.get("key") or ln.get("plate") or id(ln))
             qty = float(ln.get("qty") or ln.get("tons") or 0)
-            st = str(ln.get("effStatus") or ln.get("status") or "").upper()
+            st_raw = str(ln.get("vehStatus") or ln.get("effStatus") or ln.get("status") or "").upper().strip()
             water = str(ln.get("water") or "N").upper() == "Y"
             bulk = str(ln.get("bulk") or "N").upper() == "Y"
             suspect = str(ln.get("suspect") or ln.get("isSuspect") or "N").upper() == "Y"
             wb_in = _parse_qlgh_ts(ln.get("wbInAt") or ln.get("wbIn"))
-            call_dt = _parse_qlgh_ts(ln.get("callAt") or ln.get("smsAt") or ln.get("call"))
+            sms_dt = _parse_qlgh_ts(ln.get("lastSmsAt") or ln.get("smsAt"))
+            voice_dt = _parse_qlgh_ts(ln.get("lastVoiceAt") or ln.get("callAt"))
+            call_dt = max((d for d in (sms_dt, voice_dt) if d is not None), default=None)
             bay_id = ln.get("bayId")
             has_bay = bay_id is not None and str(bay_id).strip() not in ("", "-1")
 
             if vkey not in vehicles:
                 vehicles[vkey] = {
-                    "status": st,
+                    "status": st_raw,
                     "water": water,
                     "bulk": bulk,
                     "suspect": suspect,
@@ -1460,6 +1464,8 @@ def collect_qlgh_telemetry(
                 }
             else:
                 v = vehicles[vkey]
+                if status_rank.get(st_raw, 0) > status_rank.get(v["status"], 0):
+                    v["status"] = st_raw
                 v["tons"] += qty
                 v["bulk"] = v["bulk"] or bulk
                 v["suspect"] = v["suspect"] or suspect
@@ -1469,20 +1475,20 @@ def collect_qlgh_telemetry(
                 if call_dt is not None and (v["call"] is None or call_dt > v["call"]):
                     v["call"] = call_dt
 
+        gate_cnt = 0
         lot_vehs: List[Dict[str, Any]] = []
-        plant_vehs: List[Dict[str, Any]] = []
-        bay_cnt = 0
         called_cnt = 0
+        bay_cnt = 0
         exit_cnt = 0
-        plant_cnt = 0
+        plant_vehs: List[Dict[str, Any]] = []
         wait_mins: List[float] = []
 
         for v in vehicles.values():
             st = v["status"]
-            if st != "RECEIVED":
-                plant_cnt += 1
-                plant_vehs.append(v)
+            if st == "RECEIVED":
+                continue
 
+            plant_vehs.append(v)
             wb_in = v["wbIn"]
             if st in ("RECEIVING", "PRINTING") and wb_in is not None:
                 wait_mins.append(max(0.0, (now_dt - wb_in).total_seconds() / 60.0))
@@ -1495,19 +1501,21 @@ def collect_qlgh_telemetry(
             elif st == "PRINTING":
                 bay_cnt += 1
             elif st == "RECEIVING":
-                call_dt = v["call"]
-                is_called = (not v["bulk"]) and (not v["suspect"]) and (call_dt is not None) and (wb_in is not None) and (call_dt >= wb_in)
-                if is_called:
-                    called_cnt += 1
+                if wb_in is None:
+                    gate_cnt += 1
                 else:
-                    lot_vehs.append(v)
+                    call_dt = v["call"]
+                    is_called = (not v["bulk"]) and (not v["suspect"]) and (call_dt is not None) and (call_dt >= wb_in)
+                    if is_called:
+                        called_cnt += 1
+                    else:
+                        lot_vehs.append(v)
+            else:
+                gate_cnt += 1
 
-        bao_cnt = sum(1 for x in lot_vehs if not x["bulk"])
-        xa_cnt = sum(1 for x in lot_vehs if x["bulk"])
-        lot_tons = sum(x["tons"] for x in lot_vehs)
-
-        plant_bao = sum(1 for x in plant_vehs if not x["bulk"])
-        plant_xa = sum(1 for x in plant_vehs if x["bulk"])
+        plant_cnt = len(plant_vehs)
+        plant_bao = sum(1 for x in plant_vehs if not x["bulk"] and not x["water"])
+        plant_xa = sum(1 for x in plant_vehs if x["bulk"] and not x["water"])
         plant_tons = sum(x["tons"] for x in plant_vehs)
 
         over_180 = sum(1 for m in wait_mins if m >= 180.0)
@@ -1516,25 +1524,30 @@ def collect_qlgh_telemetry(
         def _fmt_t(val: float) -> str:
             return f"{val:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") + " t"
 
-        q["xeChoXiMang"] = len(lot_vehs)
+        stage_parts = []
+        if gate_cnt > 0:
+            stage_parts.append(f"Chờ cân vào {gate_cnt}")
+        if len(lot_vehs) > 0:
+            stage_parts.append(f"Chờ bãi {len(lot_vehs)}")
+        if called_cnt > 0:
+            stage_parts.append(f"Đã gọi {called_cnt}")
+        if bay_cnt > 0:
+            stage_parts.append(f"Đang nhận {bay_cnt}")
+        if exit_cnt > 0:
+            stage_parts.append(f"Cân ra {exit_cnt}")
+
+        # Khớp chính xác số "Tất cả" trên bảng Bãi xuất hàng 3D của QLGH
+        q["xeChoXiMang"] = plant_cnt
         q["xiMangTongNhaMay"] = plant_cnt
+        q["xiMangChoBai"] = len(lot_vehs)
+        q["xiMangDaGoi"] = called_cnt
         q["xiMangDangNhan"] = bay_cnt
         q["xiMangChoCanRa"] = exit_cnt
         q["xiMangCho180p"] = over_180
         q["xiMangChoTB"] = _fmt_dur_vn(avg_min) if wait_mins else "0'"
         q["xiMangPlantDetail"] = f"Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)}"
-        if len(lot_vehs) > 0:
-            q["xiMangDetail"] = f"Bao {bao_cnt} • Xá {xa_cnt} • {_fmt_t(lot_tons)}"
-        elif bay_cnt > 0 or plant_cnt > 0:
-            parts_alt = []
-            if bay_cnt > 0:
-                parts_alt.append(f"Đang nhận: {bay_cnt}")
-            elif called_cnt > 0:
-                parts_alt.append(f"Đã gọi: {called_cnt}")
-            parts_alt.append(f"NM {plant_cnt} (Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)})")
-            q["xiMangDetail"] = " • ".join(parts_alt)
-        else:
-            q["xiMangDetail"] = "Không có xe trong bãi"
+        q["xiMangStageDetail"] = " • ".join(stage_parts)
+        q["xiMangDetail"] = f"Bao {plant_bao} • Xá {plant_xa} • {_fmt_t(plant_tons)}" if plant_cnt > 0 else "Không có xe trong nhà máy"
 
         snap_lbl = snap_dt.strftime("%H:%M") if snap_dt else "--:--"
         portal_info["status"] = "ok"
@@ -2036,7 +2049,7 @@ def run_sync_cycle(
             nmbp_ok = (cur_portals.get("nmbp") or {}).get("status") == "ok"
             qlgh_ok = (cur_portals.get("qlgh") or {}).get("status") == "ok"
             nmbp_keys = ("xeChoTroBay", "troBayByNpp", "troBayDetail", "xeChoClinker", "clinkerHt1", "clinkerBan", "clinkerDetail")
-            qlgh_keys = ("xeChoXiMang", "xiMangDetail", "xiMangPlantDetail", "xiMangTongNhaMay", "xiMangDangNhan", "xiMangChoCanRa", "xiMangCho180p", "xiMangChoTB")
+            qlgh_keys = ("xeChoXiMang", "xiMangDetail", "xiMangPlantDetail", "xiMangStageDetail", "xiMangTongNhaMay", "xiMangChoBai", "xiMangDaGoi", "xiMangDangNhan", "xiMangChoCanRa", "xiMangCho180p", "xiMangChoTB")
             merged_q: Dict[str, Any] = dict(prev_q)
             for k in nmbp_keys:
                 if nmbp_ok:

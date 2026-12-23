@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, getTodayIso } from './config.js?v=20261223c';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223d';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -14,7 +14,7 @@ let refreshingTunnelPromise = null;
 async function postAppsScript(payload, timeoutMs = 30000) {
   const url = state.apiUrl;
   if (!url) {
-    throw new Error('Chưa nhập URL Google Apps Script Web App.');
+    throw new Error('Chưa cấu hình đường dẫn máy chủ dữ liệu.');
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -29,19 +29,24 @@ async function postAppsScript(payload, timeoutMs = 30000) {
     });
   } catch (err) {
     if (err && err.name === 'AbortError') {
-      throw new Error('Quá thời gian chờ phản hồi Apps Script.');
+      throw new Error('Quá thời gian chờ phản hồi từ máy chủ dữ liệu.');
     }
-    throw err;
+    throw new Error(formatErrorVi(err));
   } finally {
     clearTimeout(timer);
   }
 
   if (!resp.ok) {
-    throw new Error(`Lỗi kết nối Apps Script (HTTP ${resp.status})`);
+    throw new Error(formatErrorVi(`HTTP ${resp.status}`));
   }
-  const data = await resp.json();
+  let data;
+  try {
+    data = await resp.json();
+  } catch (err) {
+    throw new Error(formatErrorVi(err));
+  }
   if (!data || data.ok === false) {
-    const err = new Error((data && data.message) || 'Yêu cầu thất bại.');
+    const err = new Error(formatErrorVi((data && data.message) || 'Yêu cầu thất bại.'));
     err.code = (data && data.code) || 'API_ERROR';
     throw err;
   }
@@ -161,7 +166,7 @@ export async function apiAskGemini({ mode, taskType, prompt, context, model, his
     await new Promise((r) => setTimeout(r, 420));
     return {
       ok: true,
-      model: model || 'gemini-2.5-flash',
+      model: model || 'gemini-3.5-flash-lite',
       usage: null,
       answer: buildDemoAssistantReply(taskType, prompt, mode)
     };
@@ -175,6 +180,15 @@ export async function apiAskGemini({ mode, taskType, prompt, context, model, his
     context,
     model,
     history
+  });
+}
+
+export async function apiListGeminiModels(forceRefresh = false) {
+  if (state.demoMode) return { ok: true, models: [] };
+  return postAppsScript({
+    action: 'list_gemini_models',
+    token: state.token,
+    forceRefresh: Boolean(forceRefresh)
   });
 }
 
@@ -403,7 +417,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-03',
       nodeId: 'khu-nghien',
-      title: 'Theo dõi độ rung Loesche LM53.3 khi chạy PCB40',
+      title: 'Theo dõi độ rung Loesche LM 53.3+3 khi chạy PCB40',
       description: 'Giữ rung ổn định <= 4.5 mm/s và ghi nhận khi đổi lô clinker.',
       status: 'in_progress',
       priority: 'high',
@@ -416,7 +430,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-04',
       nodeId: 'khu-nghien',
-      title: 'Đối chiếu độ mịn R0.09 mẫu PC40 máy LM53.3',
+      title: 'Đối chiếu độ mịn R0.09 mẫu PC40 máy LM 53.3+3',
       description: 'Phối hợp PTN lấy mẫu mỗi 2 giờ và chỉnh phân ly nếu > 3.0%.',
       status: 'done',
       priority: 'medium',
@@ -446,7 +460,7 @@ async function buildDemoBootstrap() {
     {
       id: 'DEMO-06',
       nodeId: 'van-hanh-ccr',
-      title: 'Kiểm tra lại thông số nhiệt độ đầu ra LM53.3',
+      title: 'Kiểm tra lại thông số nhiệt độ đầu ra LM 53.3+3',
       description: 'Giữ dải 92–105 °C cho PCB40.',
       status: 'done',
       priority: 'medium',
@@ -580,7 +594,7 @@ function buildDemoAssistantReply(taskType, prompt, mode) {
       '',
       'Kính gửi Ban Quản đốc và các bộ phận liên quan,',
       'Xin gửi tóm tắt tình hình sản xuất Ca 3:',
-      '1. Khu Nghiền (Loesche LM53.3 — PC40 / PCB40):',
+      '1. Khu Nghiền (Loesche LM 53.3+3 — PC40 / PCB40):',
       '   - Sản lượng & điện năng riêng: [CẦN BỔ SUNG]',
       '   - Độ mịn R0.09 / Blaine: [CẦN BỔ SUNG]',
       '   - Tình trạng rung động & DP: [CẦN BỔ SUNG]',
@@ -595,8 +609,8 @@ function buildDemoAssistantReply(taskType, prompt, mode) {
     return [
       `[DỰ THẢO BÁO CÁO CA — Chế độ ${modeLabel}]`,
       '• Ca trực: [CẦN BỔ SUNG]',
-      '• Máy nghiền LM53.3: ổn định / mác [PC40 hoặc PCB40] — sản lượng [CẦN BỔ SUNG]',
-      '• Độ mịn R0.09 & độ rung LM53.3: [CẦN BỔ SUNG]',
+      '• Máy nghiền LM 53.3+3: ổn định / mác [PC40 hoặc PCB40] — sản lượng [CẦN BỔ SUNG]',
+      '• Độ mịn R0.09 & độ rung LM 53.3+3: [CẦN BỔ SUNG]',
       '• Khu Vô Bao & giao hàng LCR: đối chiếu file Cửa rút silo xi măng và Báo cáo tình hình giao hàng xi măng LCR.',
       '• Tồn đọng cần theo dõi ca kế tiếp: rà soát các mục đang mở trên bảng Kanban.'
     ].join('\n');

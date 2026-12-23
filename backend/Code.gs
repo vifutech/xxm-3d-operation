@@ -34,11 +34,12 @@ const SHEETS = {
   TELEMETRY: 'THONG_SO_VAN_HANH'
 };
 
-const ALLOWED_GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash'
+const GEMINI_MODELS_CACHE_KEY = 'vicem_gemini_live_models_v1';
+const GEMINI_FALLBACK_MODELS = [
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }
 ];
 
 const VALID_STATUSES = ['todo', 'in_progress', 'done'];
@@ -68,7 +69,7 @@ function doGet(e) {
       return jsonResponse_(handleBootstrap_(session.user));
     }
 
-    return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không hợp lệ.' });
+    return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Yêu cầu không hợp lệ.' });
   } catch (err) {
     return jsonResponse_(errorResponse_(err));
   }
@@ -138,6 +139,8 @@ function doPost(e) {
         return jsonResponse_(handleUpdateKpiItem_(payload, session.user));
       case 'gemini_assist':
         return jsonResponse_(handleGeminiAssist_(payload, session.user));
+      case 'list_gemini_models':
+        return jsonResponse_(handleListGeminiModels_(payload));
       case 'confirm_shift3_draft':
         return jsonResponse_(handleConfirmShift3Draft_(payload, session.user));
       case 'upsert_skill':
@@ -151,7 +154,7 @@ function doPost(e) {
       case 'change_credentials':
         return jsonResponse_(handleChangeCredentials_(payload, session.user, payload.token));
       default:
-        return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Action không được hỗ trợ.' });
+        return jsonResponse_({ ok: false, code: 'UNKNOWN_ACTION', message: 'Yêu cầu không được hỗ trợ.' });
     }
   } catch (err) {
     return jsonResponse_(errorResponse_(err));
@@ -230,10 +233,10 @@ function initDatabaseSheets() {
       ],
       [
         'khu-nghien', 'Khu Nghiền', 'Khu Nghiền',
-        'Máy nghiền đứng Loesche LM35.3 — PC40 / PCB40',
+        'Máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40',
         '#22c55e', 'cog', 'khu-nghien.glb', 'mill-twin', 2, true,
         JSON.stringify([
-          'Máy nghiền đứng Loesche LM35.3 (PC40 / PCB40)',
+          'Máy nghiền đứng Loesche LM 53.3+3 (PC40 / PCB40)',
           'Theo dõi độ mịn R0.09, Blaine, chênh áp DP & độ rung',
           'Kiểm soát nhiệt độ đầu ra & hiệu suất phân ly'
         ])
@@ -471,7 +474,7 @@ function handleChangeCredentials_(payload, user, token) {
 function requireSession_(token) {
   const cleanToken = String(token || '').trim();
   if (!cleanToken) {
-    return { ok: false, code: 'UNAUTHORIZED', message: 'Thiếu session token. Vui lòng đăng nhập lại.' };
+    return { ok: false, code: 'UNAUTHORIZED', message: 'Thiếu mã phiên đăng nhập. Vui lòng đăng nhập lại.' };
   }
   const cache = CacheService.getScriptCache();
   const raw = cache.get(SESSION_PREFIX + cleanToken);
@@ -516,6 +519,8 @@ function handleBootstrap_(user) {
   const telemetry = readTelemetry_(ss);
 
   const props = PropertiesService.getScriptProperties();
+  const apiKey = props.getProperty('GEMINI_API_KEY');
+  const geminiModels = apiKey ? fetchLiveGeminiModels_(apiKey, false) : GEMINI_FALLBACK_MODELS;
   return {
     ok: true,
     user: user,
@@ -533,7 +538,8 @@ function handleBootstrap_(user) {
     meta: {
       serverTime: new Date().toISOString(),
       timezone: Session.getScriptTimeZone() || 'Asia/Ho_Chi_Minh',
-      geminiConfigured: Boolean(props.getProperty('GEMINI_API_KEY')),
+      geminiConfigured: Boolean(apiKey),
+      geminiModels: geminiModels,
       shift3MailDefaults: {
         to: props.getProperty('SHIFT3_MAIL_TO') || '',
         cc: props.getProperty('SHIFT3_MAIL_CC') || ''
@@ -878,6 +884,166 @@ function readTelemetry_(ss) {
  * 6. TRỢ LÝ GEMINI (TỐI ƯU TOKEN) & BẢN NHÁP MAIL CHỐT CA 3
  * ============================================================================ */
 
+function formatGeminiModelLabel_(id, displayName) {
+  if (displayName && String(displayName).trim()) {
+    return String(displayName).trim();
+  }
+  return String(id || '')
+    .replace(/^gemini-/i, 'Gemini ')
+    .replace(/-lite\b/gi, ' Lite')
+    .replace(/-flash\b/gi, ' Flash')
+    .replace(/-pro\b/gi, ' Pro')
+    .replace(/-preview\b/gi, ' (Xem trước)')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreGeminiModel_(id) {
+  const low = String(id || '').toLowerCase();
+  const verMatch = low.match(/gemini-(\d+(?:\.\d+)?)/);
+  const ver = verMatch ? parseFloat(verMatch[1]) : 0;
+  let score = ver * 100;
+  if (low.indexOf('pro') >= 0) score += 25;
+  else if (low.indexOf('flash-lite') >= 0) score += 10;
+  else if (low.indexOf('flash') >= 0) score += 18;
+  if (low.indexOf('preview') >= 0 || low.indexOf('exp') >= 0) score -= 5;
+  if (low.indexOf('latest') >= 0) score += 2;
+  return score;
+}
+
+function fetchLiveGeminiModels_(apiKey, forceRefresh) {
+  if (!apiKey) return GEMINI_FALLBACK_MODELS.slice();
+  const cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    try {
+      const cached = cache.get(GEMINI_MODELS_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+      method: 'get',
+      headers: { 'x-goog-api-key': apiKey },
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+      const data = JSON.parse(res.getContentText() || '{}');
+      const rawList = Array.isArray(data.models) ? data.models : [];
+      const excludeRx = /embedding|aqa|imagen|veo|tts|audio|robotics|computer-use|tuning|bisheng|gemma|learnlm|banana/i;
+      const models = rawList
+        .filter(function (m) {
+          const name = String(m && m.name || '');
+          const methods = Array.isArray(m && m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+          return /^models\/gemini-/i.test(name) && methods.indexOf('generateContent') >= 0 && !excludeRx.test(name);
+        })
+        .map(function (m) {
+          const id = String(m.name).replace(/^models\//, '').trim();
+          return {
+            id: id,
+            label: formatGeminiModelLabel_(id, m.displayName)
+          };
+        });
+
+      models.sort(function (a, b) {
+        return scoreGeminiModel_(b.id) - scoreGeminiModel_(a.id);
+      });
+
+      // Giữ tối đa 16 model mới nhất, không trùng ID
+      const seen = {};
+      const deduped = [];
+      for (let i = 0; i < models.length && deduped.length < 16; i++) {
+        if (!seen[models[i].id]) {
+          seen[models[i].id] = true;
+          deduped.push(models[i]);
+        }
+      }
+      if (deduped.length > 0) {
+        try { cache.put(GEMINI_MODELS_CACHE_KEY, JSON.stringify(deduped), 1800); } catch (_) {}
+        return deduped;
+      }
+    }
+  } catch (_) {}
+
+  return GEMINI_FALLBACK_MODELS.slice();
+}
+
+function handleListGeminiModels_(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: 'GEMINI_NOT_CONFIGURED',
+      message: 'Chưa thiết lập khóa API Gemini (GEMINI_API_KEY) trong cấu hình máy chủ.'
+    };
+  }
+  const forceRefresh = Boolean(payload && payload.forceRefresh);
+  const models = fetchLiveGeminiModels_(apiKey, forceRefresh);
+  return { ok: true, models: models };
+}
+
+function translateGeminiErrorVi_(status, rawMsg) {
+  const msg = String(rawMsg || '').trim();
+  const low = msg.toLowerCase();
+  if (low.indexOf('api key not valid') >= 0 || low.indexOf('api_key_invalid') >= 0 || status === 401) {
+    return 'Khóa API Gemini không hợp lệ hoặc đã bị thu hồi. Vui lòng kiểm tra lại GEMINI_API_KEY.';
+  }
+  if (low.indexOf('permission') >= 0 || status === 403) {
+    return 'Tài khoản hoặc khóa API Gemini chưa được cấp quyền sử dụng mô hình này.';
+  }
+  if (status === 429 || low.indexOf('quota') >= 0 || low.indexOf('rate limit') >= 0 || low.indexOf('resource_exhausted') >= 0) {
+    return 'Gemini đang chạm giới hạn lượt gọi hoặc hạn mức sử dụng. Vui lòng chờ vài giây hoặc đổi sang mô hình Flash-Lite.';
+  }
+  if (status === 404 || low.indexOf('no longer available') >= 0 || low.indexOf('not found') >= 0 || low.indexOf('deprecated') >= 0) {
+    return 'Mô hình Gemini đang chọn đã ngừng hỗ trợ hoặc không còn khả dụng. Vui lòng chọn mô hình khác trong danh sách.';
+  }
+  if (status === 503 || status === 500 || low.indexOf('overloaded') >= 0 || low.indexOf('unavailable') >= 0) {
+    return 'Máy chủ Gemini hiện đang quá tải tạm thời. Vui lòng thử lại sau ít giây.';
+  }
+  if (low.indexOf('safety') >= 0 || low.indexOf('blocked') >= 0) {
+    return 'Nội dung yêu cầu bị bộ lọc an toàn của Gemini tạm chặn. Vui lòng diễn đạt lại.';
+  }
+  if (low.indexOf('timeout') >= 0 || low.indexOf('timed out') >= 0 || low.indexOf('dns') >= 0) {
+    return 'Mất kết nối hoặc quá thời gian chờ phản hồi từ máy chủ Gemini. Vui lòng thử lại.';
+  }
+  if (status === 400 || low.indexOf('invalid') >= 0) {
+    return 'Yêu cầu gửi lên Gemini chưa hợp lệ. Vui lòng thử rút gọn nội dung hoặc đổi mô hình khác.';
+  }
+  return 'Không thể kết nối tới Gemini (mã lỗi ' + status + '). Vui lòng thử lại sau.';
+}
+
+function callGeminiGenerate_(apiKey, model, requestBody) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': apiKey },
+    payload: JSON.stringify(requestBody),
+    muteHttpExceptions: true
+  });
+  const status = res.getResponseCode();
+  let data = {};
+  try { data = JSON.parse(res.getContentText() || '{}'); } catch (_) { data = {}; }
+  return { status: status, data: data };
+}
+
+function pickReplacementModel_(models, failedModel) {
+  const wantPro = String(failedModel || '').toLowerCase().indexOf('pro') >= 0;
+  const candidates = (models || []).filter(function (m) { return m && m.id && m.id !== failedModel; });
+  if (wantPro) {
+    const proAlt = candidates.find(function (m) { return m.id.toLowerCase().indexOf('pro') >= 0; });
+    if (proAlt) return proAlt.id;
+  }
+  const flashAlt = candidates.find(function (m) { return m.id.toLowerCase().indexOf('flash') >= 0; });
+  if (flashAlt) return flashAlt.id;
+  return candidates.length > 0 ? candidates[0].id : 'gemini-3.5-flash-lite';
+}
+
 function handleGeminiAssist_(payload, user) {
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty('GEMINI_API_KEY');
@@ -885,13 +1051,20 @@ function handleGeminiAssist_(payload, user) {
     return {
       ok: false,
       code: 'GEMINI_NOT_CONFIGURED',
-      message: 'Chưa thiết lập GEMINI_API_KEY trong Script Properties của Apps Script.'
+      message: 'Chưa thiết lập khóa API Gemini (GEMINI_API_KEY) trong cấu hình máy chủ.'
     };
   }
 
-  const defaultModel = String(props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
-  const reqModel = String(payload.model || '').trim();
-  const model = ALLOWED_GEMINI_MODELS.indexOf(reqModel) >= 0 ? reqModel : defaultModel;
+  const liveModels = fetchLiveGeminiModels_(apiKey, false);
+  const reqModel = String(payload.model || '').trim().replace(/^models\//, '');
+  const propModel = String(props.getProperty('GEMINI_MODEL') || '').trim().replace(/^models\//, '');
+  const validModelRx = /^gemini-[a-z0-9._-]+$/i;
+
+  let model = validModelRx.test(reqModel) ? reqModel : (validModelRx.test(propModel) ? propModel : '');
+  if (!model) {
+    model = liveModels.length > 0 ? liveModels[0].id : 'gemini-3.5-flash-lite';
+  }
+
   const mode = String(payload.mode || 'compact') === 'deep' ? 'deep' : 'compact';
   const taskType = String(payload.taskType || 'qa').trim();
   const prompt = String(payload.prompt || '').trim();
@@ -903,10 +1076,10 @@ function handleGeminiAssist_(payload, user) {
   }
 
   const systemInstruction = [
-    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM35.3 — PC40 / PCB40).',
-    'Trả lời ngắn gọn, rõ ràng, thực dụng bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
+    'Bạn là Trợ lý AI nội bộ hỗ trợ Đốc công xi măng VICEM (máy nghiền đứng Loesche LM 53.3+3 — PC40 / PCB40).',
+    'Trả lời ngắn gọn, rõ ràng, thực dụng hoàn toàn bằng tiếng Việt, ưu tiên gạch đầu dòng hành động theo ca.',
     'Không bịa số liệu đo không có trong ngữ cảnh; nếu thiếu số liệu, đánh dấu [CẦN BỔ SUNG].',
-    'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu (có đính kèm giới hạn)' : 'Gọn (tiết kiệm token)') + '.',
+    'Chế độ ngữ cảnh hiện tại: ' + (mode === 'deep' ? 'Sâu' : 'Gọn') + '.',
     'Loại tác vụ: ' + taskType + '.'
   ].join('\n');
 
@@ -926,44 +1099,57 @@ function handleGeminiAssist_(payload, user) {
     ]
   });
 
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   const requestBody = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents: contents,
     generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: mode === 'deep' ? 1600 : 1000
+      temperature: 0.35,
+      maxOutputTokens: mode === 'deep' ? 2048 : 1600
     }
   };
 
-  const res = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'x-goog-api-key': apiKey },
-    payload: JSON.stringify(requestBody),
-    muteHttpExceptions: true
-  });
+  let resp = callGeminiGenerate_(apiKey, model, requestBody);
+  let rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
+  let lowerErr = rawErr.toLowerCase();
 
-  const status = res.getResponseCode();
-  const data = JSON.parse(res.getContentText() || '{}');
-  if (status < 200 || status >= 300) {
+  // Nếu mô hình ngừng hỗ trợ / không tìm thấy -> tự làm mới danh sách mô hình sống & thử lại 1 lần
+  if ((resp.status < 200 || resp.status >= 300) &&
+      (resp.status === 404 || lowerErr.indexOf('no longer available') >= 0 || lowerErr.indexOf('not found') >= 0 || lowerErr.indexOf('deprecated') >= 0)) {
+    const refreshed = fetchLiveGeminiModels_(apiKey, true);
+    const altModel = pickReplacementModel_(refreshed, model);
+    if (altModel && altModel !== model) {
+      model = altModel;
+      resp = callGeminiGenerate_(apiKey, model, requestBody);
+      rawErr = (resp.data && resp.data.error && resp.data.error.message) || '';
+    }
+  }
+
+  if (resp.status < 200 || resp.status >= 300) {
     return {
       ok: false,
       code: 'GEMINI_ERROR',
-      message: (data.error && data.error.message) || ('Lỗi gọi Gemini API (HTTP ' + status + ')')
+      message: translateGeminiErrorVi_(resp.status, rawErr)
     };
   }
 
-  const candidate = data.candidates && data.candidates[0];
+  const candidate = resp.data && resp.data.candidates && resp.data.candidates[0];
   const answer = candidate && candidate.content && candidate.content.parts
     ? candidate.content.parts.map(function (p) { return p.text || ''; }).join('')
     : '';
+
+  if (!answer) {
+    return {
+      ok: false,
+      code: 'GEMINI_EMPTY',
+      message: 'Gemini không trả về nội dung (có thể bị giới hạn an toàn hoặc quá tải). Vui lòng thử hỏi lại.'
+    };
+  }
 
   return {
     ok: true,
     answer: answer,
     model: model,
-    usage: data.usageMetadata || null
+    usage: resp.data.usageMetadata || null
   };
 }
 
@@ -1062,14 +1248,14 @@ function readNodes_(ss) {
         id: String(r[0]).trim(),
         name: String(r[1] || r[0]).trim(),
         shortName: String(r[2] || r[1] || r[0]).trim(),
-        subtitle: String(r[3] || '').trim(),
+        subtitle: String(r[3] || '').replace(/LM\s*35\.3|LM\s*53\.3(?!\+3)/gi, 'LM 53.3+3').trim(),
         color: String(r[4] || '#00e5ff').trim(),
         icon: String(r[5] || 'box').trim(),
         modelFile: String(r[6] || '').trim(),
         fallbackShape: String(r[7] || 'octahedron').trim(),
         order: Number(r[8] || 99),
         enabled: r[9] === true || String(r[9]).toLowerCase() === 'true',
-        highlights: Array.isArray(highlights) ? highlights : []
+        highlights: Array.isArray(highlights) ? highlights.map(function (h) { return String(h).replace(/LM\s*35\.3|LM\s*53\.3(?!\+3)/gi, 'LM 53.3+3'); }) : []
       };
     })
     .filter(function (n) { return n.enabled; })
@@ -1264,10 +1450,22 @@ function jsonResponse_(obj) {
 }
 
 function errorResponse_(err) {
+  const raw = err && err.message ? String(err.message) : String(err || '');
+  const low = raw.toLowerCase();
+  let msg = raw;
+  if (!raw || low.indexOf('unexpected token') >= 0 || low.indexOf('json') >= 0) {
+    msg = 'Dữ liệu phản hồi từ máy chủ chưa hợp lệ. Vui lòng thử lại.';
+  } else if (low.indexOf('timeout') >= 0 || low.indexOf('timed out') >= 0) {
+    msg = 'Quá thời gian chờ xử lý trên máy chủ. Vui lòng thử lại.';
+  } else if (low.indexOf('permission') >= 0 || low.indexOf('access denied') >= 0) {
+    msg = 'Tài khoản máy chủ chưa đủ quyền thực hiện thao tác này.';
+  } else if (low.indexOf('lock') >= 0) {
+    msg = 'Hệ thống đang bận đồng bộ dữ liệu khác. Vui lòng thử lại sau vài giây.';
+  }
   return {
     ok: false,
     code: 'SERVER_ERROR',
-    message: err && err.message ? err.message : String(err)
+    message: msg
   };
 }
 

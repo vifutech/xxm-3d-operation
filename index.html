@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261223c" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261223c" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261223d" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261223d" />
 
   <script type="importmap">
     {
@@ -176,9 +176,9 @@
             </div>
 
             <details id="api-url-details" class="auth-details">
-              <summary>Cấu hình URL Backend Google Apps Script</summary>
+              <summary>Cấu hình kết nối máy chủ dữ liệu</summary>
               <div class="field">
-                <label for="login-api-url">Web App URL (lưu cục bộ trên trình duyệt này)</label>
+                <label for="login-api-url">Đường dẫn máy chủ dữ liệu (lưu trên trình duyệt này)</label>
                 <input
                   id="login-api-url"
                   class="input"
@@ -486,7 +486,7 @@
   </section>
 
   <!-- ===================================================================== -->
-  <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK (GIAO DIỆN GEMINI + LỊCH SỬ HỘI THOẠI) -->
+  <!-- 6. DRAWER: TRỢ LÝ ẢO ELON MUSK (GEMINI PRO + BẢNG CHỜ ANTIGRAVITY)    -->
   <!-- ===================================================================== -->
   <section id="assistant-drawer" class="drawer is-assistant-gemini glass-strong hidden" aria-label="Trợ lý ảo Elon Musk">
     <div class="drawer-head">
@@ -497,19 +497,19 @@
         <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" style="width:38px;height:38px" />
         <div style="min-width:0">
           <h2 style="font-size:0.98rem"><span>Elon Musk</span></h2>
-          <p class="drawer-sub" style="font-size:0.71rem">API Gemini • RAG 3 tầng tối ưu token</p>
+          <p class="drawer-sub" style="font-size:0.71rem">Gemini Pro</p>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:7px;flex-shrink:0">
-        <select id="assistant-model-select" class="select" style="width:auto;padding:5px 9px;font-size:0.75rem" title="Chọn phiên bản mô hình Gemini">
-          <option value="gemini-2.5-flash">Gemini 2.5 Flash (Mặc định)</option>
-          <option value="gemini-2.5-pro">Gemini 2.5 Pro (Neon)</option>
-          <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (Hydro)</option>
-          <option value="gemini-2.0-flash">Gemini 2.0 Flash (Ổn định)</option>
+        <select id="assistant-model-select" class="select" style="width:auto;max-width:210px;padding:5px 9px;font-size:0.75rem" title="Chọn mô hình Gemini">
+          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
+          <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+          <option value="gemini-3.5-pro">Gemini 3.5 Pro</option>
+          <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
         </select>
-        <button id="open-skills-btn" type="button" class="btn btn-sm" title="Quản lý Skill & Prompt cho tác vụ AI">
+        <button id="open-skills-btn" type="button" class="btn btn-sm" title="Quản lý kỹ năng AI">
           <i data-lucide="wand-sparkles" class="ic-purple"></i>
-          <span class="btn-label-hide-sm">Skills</span>
+          <span class="btn-label-hide-sm">Kỹ năng AI</span>
         </button>
         <button type="button" class="btn btn-icon btn-ghost" data-close="assistant-drawer" title="Đóng">
           <i data-lucide="x" class="ic-red"></i>
@@ -528,56 +528,30 @@
         <div id="chat-history-list" class="chat-history-list"></div>
       </aside>
 
-      <!-- Khung chat chính -->
+      <!-- Khung chính: 2 tab (Trò chuyện / Bảng chờ Antigravity) -->
       <div class="assistant-main">
-        <div class="drawer-body" style="gap:10px;padding:12px 14px">
-          <details class="rag-details">
-            <summary class="rag-summary">
-              <span>Ngữ cảnh RAG 3 tầng</span>
-              <span id="rag-token-meter" class="token-meter">~0 token ngữ cảnh</span>
-            </summary>
-            <div class="rag-box" style="margin-top:8px">
-              <div class="rag-row">
-                <div class="segmented" role="group" aria-label="Chế độ nạp ngữ cảnh">
-                  <button id="rag-mode-compact" type="button" class="is-active">Gọn (Tiết kiệm)</button>
-                  <button id="rag-mode-deep" type="button">Sâu (Chọn 1–2 file)</button>
-                </div>
-                <select id="rag-incident-count" class="select" style="width:auto;padding:4px 8px;font-size:0.75rem">
-                  <option value="3">3 sự cố gần nhất</option>
-                  <option value="4">4 sự cố gần nhất</option>
-                  <option value="5" selected>5 sự cố gần nhất</option>
-                </select>
-              </div>
-              <div id="rag-deep-panel" class="hidden">
-                <div style="font-size:0.73rem;color:var(--text-muted);margin-bottom:5px">
-                  Chọn tối đa <strong>2</strong> biên bản / mô tả ảnh trend để đính kèm:
-                </div>
-                <div id="rag-deep-list" class="deep-list"></div>
-              </div>
-            </div>
-          </details>
+        <div class="assistant-tabs" role="tablist">
+          <button id="assistant-tab-chat" type="button" class="assistant-tab is-active" role="tab" aria-selected="true">
+            <i data-lucide="message-square"></i>
+            <span>Trò chuyện</span>
+          </button>
+          <button id="assistant-tab-queue" type="button" class="assistant-tab" role="tab" aria-selected="false">
+            <i data-lucide="bot" class="ic-purple"></i>
+            <span>Bảng chờ Antigravity</span>
+            <span id="ag-queue-badge" class="badge-count hidden">0</span>
+          </button>
+        </div>
 
-          <div class="quick-actions">
-            <button type="button" class="btn btn-sm" data-quick-prompt="qa">
-              <i data-lucide="wrench" class="ic-green"></i>
-              <span>Hỏi đáp máy nghiền</span>
-            </button>
-            <button type="button" class="btn btn-sm" data-quick-prompt="shift_report">
-              <i data-lucide="file-spreadsheet" class="ic-cyan"></i>
-              <span>Dự thảo báo cáo ca</span>
-            </button>
-            <button type="button" class="btn btn-sm btn-amber" data-quick-prompt="shift3_mail">
-              <i data-lucide="mail" class="ic-yellow"></i>
-              <span>Gửi báo cáo cuối ca</span>
-            </button>
-          </div>
-
+        <div id="assistant-pane-chat" class="assistant-pane">
           <div id="chat-log" class="chat-log"></div>
-
           <div class="chat-composer">
-            <textarea id="chat-input" class="textarea" rows="2" placeholder="Hỏi Gemini về LM35.3, dự thảo báo cáo ca, hoặc bấm micro nói lệnh..."></textarea>
-            <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Ra lệnh bằng giọng nói">
+            <textarea id="chat-input" class="textarea" rows="2" placeholder="Nhập câu hỏi cho Gemini Pro hoặc nội dung giao việc..."></textarea>
+            <button id="chat-voice-btn" type="button" class="btn btn-icon" style="height:44px;width:44px" title="Nói bằng giọng nói">
               <i data-lucide="mic" class="ic-cyan"></i>
+            </button>
+            <button id="chat-queue-ag-btn" type="button" class="btn btn-ag-queue" style="height:44px" title="Chuyển nội dung đang nhập sang Bảng chờ Antigravity">
+              <i data-lucide="bot" class="ic-purple"></i>
+              <span class="btn-label-hide-sm">Chờ Antigravity</span>
             </button>
             <button id="chat-send-btn" type="button" class="btn btn-primary" style="height:44px">
               <i data-lucide="send"></i>
@@ -585,22 +559,17 @@
             </button>
           </div>
         </div>
-        <div class="drawer-foot">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <span id="rag-status-note" style="font-size:0.72rem;color:var(--text-muted)">Sẵn sàng</span>
-            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer">
-              <input id="chat-tts-toggle" type="checkbox" />
-              <span>Đọc trả lời</span>
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.72rem;color:var(--text-secondary);cursor:pointer" title="Nghe nền từ khóa gọi 'Elon Musk'">
-              <input id="chat-wake-toggle" type="checkbox" />
-              <span>Gọi rảnh tay</span>
-            </label>
-          </div>
-          <button id="open-shift3-confirm-btn" type="button" class="btn btn-sm btn-amber">
-            <i data-lucide="check-check"></i>
-            <span>Xác nhận gửi báo cáo cuối ca</span>
-          </button>
+
+        <div id="assistant-pane-queue" class="assistant-pane hidden">
+          <form id="ag-queue-form" class="ag-queue-form">
+            <input id="ag-queue-input" class="input" type="text" placeholder="Nhập công việc cần chuyển cho Antigravity..." required />
+            <select id="ag-queue-node" class="select ag-queue-node" title="Chọn cụm"></select>
+            <button type="submit" class="btn btn-sm btn-primary">
+              <i data-lucide="plus"></i>
+              <span>Thêm</span>
+            </button>
+          </form>
+          <div id="ag-queue-list" class="ag-queue-list"></div>
         </div>
       </div>
     </div>
@@ -624,7 +593,7 @@
         <input id="task-id" type="hidden" />
         <div class="field">
           <label for="task-title">Tiêu đề công việc *</label>
-          <input id="task-title" class="input" required placeholder="Ví dụ: Kiểm tra độ rung LM35.3 đầu ca..." />
+          <input id="task-title" class="input" required placeholder="Ví dụ: Kiểm tra độ rung LM 53.3+3 đầu ca..." />
         </div>
         <div id="task-node-status-row" class="form-grid-2">
           <div id="task-node-field" class="field">
@@ -694,10 +663,10 @@
             </div>
             <div class="field">
               <label for="task-ai-action" style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-                <span>Tác vụ tự động (Skill)</span>
-                <button id="task-edit-skill-btn" type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:0.7rem" title="Thêm / sửa Prompt Skill">
+                <span>Tác vụ tự động</span>
+                <button id="task-edit-skill-btn" type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:0.7rem" title="Thêm / sửa kỹ năng AI">
                   <i data-lucide="wand-sparkles" class="ic-purple"></i>
-                  <span>Sửa Skill</span>
+                  <span>Sửa kỹ năng</span>
                 </button>
               </label>
               <select id="task-ai-action" class="select"></select>
@@ -723,7 +692,7 @@
   <div id="skill-modal" class="modal hidden" role="dialog" aria-modal="true" style="z-index:68">
     <div class="modal-card is-lg glass-strong">
       <div class="drawer-head">
-        <h2><i data-lucide="wand-sparkles" class="ic-purple"></i><span>Quản lý Skill &amp; Prompt AI</span></h2>
+        <h2><i data-lucide="wand-sparkles" class="ic-purple"></i><span>Quản lý kỹ năng AI</span></h2>
         <button type="button" class="btn btn-icon btn-ghost" data-close="skill-modal">
           <i data-lucide="x" class="ic-red"></i>
         </button>
@@ -733,7 +702,7 @@
           <div class="skill-list-pane">
             <button id="skill-new-btn" type="button" class="btn btn-sm btn-primary" style="width:100%">
               <i data-lucide="plus"></i>
-              <span>Thêm Skill mới</span>
+              <span>Thêm kỹ năng mới</span>
             </button>
             <div id="skill-list" class="chat-history-list" style="margin-top:8px"></div>
           </div>
@@ -741,11 +710,11 @@
             <input id="skill-id" type="hidden" />
             <div class="form-grid-2">
               <div class="field">
-                <label for="skill-name">Tên Skill *</label>
+                <label for="skill-name">Tên kỹ năng *</label>
                 <input id="skill-name" class="input" required placeholder="Ví dụ: Gửi báo cáo cuối ca" />
               </div>
               <div class="field">
-                <label for="skill-agent">AI mặc định</label>
+                <label for="skill-agent">Trợ lý AI mặc định</label>
                 <select id="skill-agent" class="select">
                   <option value="Antigravity">Antigravity</option>
                   <option value="Elon Musk">Elon Musk</option>
@@ -754,10 +723,10 @@
             </div>
             <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.8rem;cursor:pointer">
               <input id="skill-confirm-mail" type="checkbox" />
-              <span>Mở hộp thoại xác nhận gửi email sau khi AI soạn xong</span>
+              <span>Mở hộp thoại xác nhận gửi thư sau khi AI soạn xong</span>
             </label>
             <div class="field" style="flex:1">
-              <label for="skill-prompt">Prompt hướng dẫn Skill *</label>
+              <label for="skill-prompt">Câu lệnh hướng dẫn AI *</label>
               <textarea id="skill-prompt" class="textarea" rows="8" required placeholder="Nhập hướng dẫn chi tiết cho AI. Có thể dùng biến: {{SHIFT}}, {{DATE}}, {{TASK_TITLE}}, {{TASK_DESC}}, {{OPEN_TASKS}}"></textarea>
               <span style="font-size:0.69rem;color:var(--text-muted)">Biến hỗ trợ: <code>{{SHIFT}}</code>, <code>{{DATE}}</code>, <code>{{TASK_TITLE}}</code>, <code>{{TASK_DESC}}</code>, <code>{{OPEN_TASKS}}</code></span>
             </div>
@@ -765,12 +734,12 @@
         </div>
       </div>
       <div class="drawer-foot">
-        <button id="skill-delete-btn" type="button" class="btn btn-icon btn-danger hidden" title="Xóa Skill">
+        <button id="skill-delete-btn" type="button" class="btn btn-icon btn-danger hidden" title="Xóa kỹ năng">
           <i data-lucide="trash-2"></i>
         </button>
         <div style="display:flex;gap:8px;margin-left:auto">
           <button type="button" class="btn btn-sm" data-close="skill-modal">Đóng</button>
-          <button id="skill-save-btn" type="submit" form="skill-form" class="btn btn-sm btn-primary">Lưu Skill</button>
+          <button id="skill-save-btn" type="submit" form="skill-form" class="btn btn-sm btn-primary">Lưu kỹ năng</button>
         </div>
       </div>
     </div>
@@ -793,11 +762,11 @@
       <div class="drawer-body">
         <div class="form-grid-2">
           <div class="field">
-            <label for="mail-to">Người nhận (To)</label>
-            <input id="mail-to" class="input" placeholder="Nhập email khi cần tạo Gmail draft" />
+            <label for="mail-to">Người nhận</label>
+            <input id="mail-to" class="input" placeholder="Nhập email khi cần tạo bản nháp Gmail" />
           </div>
           <div class="field">
-            <label for="mail-cc">CC</label>
+            <label for="mail-cc">Đồng gửi (CC)</label>
             <input id="mail-cc" class="input" placeholder="Cách nhau bằng dấu phẩy" />
           </div>
         </div>
@@ -838,7 +807,7 @@
       <div class="drawer-head">
         <div>
           <h2><i data-lucide="key-round" class="ic-yellow"></i><span>Tài khoản &amp; Kết nối ngầm (BCSX / NMBP / QLGH)</span></h2>
-          <p class="drawer-sub">Nhập tài khoản dùng chung 1 lần — lưu cục bộ trên máy trạm để trình duyệt ẩn tự đăng nhập lại khi restart</p>
+          <p class="drawer-sub">Nhập tài khoản dùng chung 1 lần — lưu cục bộ trên máy trạm để tự động kết nối lại khi khởi động lại</p>
         </div>
         <button type="button" class="btn btn-icon btn-ghost" data-close="portal-connect-modal" title="Đóng">
           <i data-lucide="x" class="ic-red"></i>
@@ -856,7 +825,7 @@
         <div id="portal-connect-list" class="portal-connect-list"></div>
         <div class="portal-security-note">
           <i data-lucide="shield-check" class="ic-green"></i>
-          <span>Tài khoản/mật khẩu chỉ lưu cục bộ trong <code>scripts/bridge_config.json</code> tại máy trạm (<code>127.0.0.1:8788</code>), <strong>không</strong> gửi lên GitHub Pages hay Google Sheets. Trình duyệt ẩn chạy ngầm riêng, không hiện trên Taskbar.</span>
+          <span>Tài khoản/mật khẩu chỉ lưu cục bộ tại máy trạm, <strong>không</strong> gửi lên trang công khai hay Google Sheets. Chạy ngầm hoàn toàn, không hiện trên thanh tác vụ.</span>
         </div>
       </div>
       <div class="drawer-foot portal-modal-foot">
@@ -1036,6 +1005,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261223c"></script>
+  <script type="module" src="./js/main.js?v=20261223d"></script>
 </body>
 </html>

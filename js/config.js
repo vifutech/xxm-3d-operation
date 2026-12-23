@@ -14,10 +14,10 @@ export const STORAGE_KEYS = {
 };
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Mặc định)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Neon • Chuyên sâu)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Hydro • Nhẹ)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' }
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
+  { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }
 ];
 
 export const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8788';
@@ -61,7 +61,11 @@ export const DEFAULT_TELEMETRY = {
     clinkerDetail: '',
     xeChoXiMang: null,
     xiMangDetail: '',
+    xiMangPlantDetail: '',
+    xiMangStageDetail: '',
     xiMangTongNhaMay: null,
+    xiMangChoBai: null,
+    xiMangDaGoi: null,
     xiMangDangNhan: null,
     xiMangChoCanRa: null,
     xiMangCho180p: null,
@@ -76,11 +80,11 @@ export const DEFAULT_AI_SKILLS = [
     defaultAgent: 'Antigravity',
     requireMailConfirm: true,
     prompt: [
-      'Vai trò: Trợ lý điều hành ca sản xuất xi măng VICEM (Loesche LM35.3 — PC40 / PCB40).',
+      'Vai trò: Trợ lý điều hành ca sản xuất xi măng VICEM (Loesche LM 53.3+3 — PC40 / PCB40).',
       'Mục tiêu: Lập báo cáo tổng kết cuối {{SHIFT}} ngày {{DATE}} và soạn bản nháp email chốt ca súc tích, chuyên nghiệp.',
       'Yêu cầu định dạng:',
       '1. Tiêu đề email rõ ngày và ca.',
-      '2. Tóm tắt tình hình Khu Nghiền (Loesche LM35.3), mác sản xuất, độ mịn R0.09/Blaine, rung động/DP (ghi [CẦN BỔ SUNG] nếu thiếu số liệu).',
+      '2. Tóm tắt tình hình Khu Nghiền (Loesche LM 53.3+3), mác sản xuất, độ mịn R0.09/Blaine, rung động/DP (ghi [CẦN BỔ SUNG] nếu thiếu số liệu).',
       '3. Xác nhận 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng) và danh sách công việc tồn đọng bàn giao ca sau (hiện có {{OPEN_TASKS}} việc mở).',
       '4. Ghi chú từ thẻ công việc "{{TASK_TITLE}}": {{TASK_DESC}}'
     ].join('\n')
@@ -91,7 +95,7 @@ export const DEFAULT_AI_SKILLS = [
     defaultAgent: 'Antigravity',
     requireMailConfirm: false,
     prompt: [
-      'Vai trò: Trợ lý tổng hợp số liệu ca sản xuất xi măng VICEM (Loesche LM35.3).',
+      'Vai trò: Trợ lý tổng hợp số liệu ca sản xuất xi măng VICEM (Loesche LM 53.3+3).',
       'Mục tiêu: Tạo bản dự thảo báo cáo {{SHIFT}} ngày {{DATE}} ngắn gọn bằng gạch đầu dòng, tham chiếu 3 file báo cáo ca (BCSX ca XXM, Cân trọng lượng bao, Cửa rút silo xi măng).',
       'Ngữ cảnh công việc: "{{TASK_TITLE}}" — {{TASK_DESC}}.',
       'Lưu ý: Không bịa số đo; phần nào thiếu số liệu đánh dấu [CẦN BỔ SUNG]. Hiện còn {{OPEN_TASKS}} việc mở trên Kanban.'
@@ -103,7 +107,7 @@ export const DEFAULT_AI_SKILLS = [
     defaultAgent: 'Elon Musk',
     requireMailConfirm: false,
     prompt: [
-      'Vai trò: Chuyên gia vận hành máy nghiền đứng Loesche LM35.3 (PC40 / PCB40).',
+      'Vai trò: Chuyên gia vận hành máy nghiền đứng Loesche LM 53.3+3 (PC40 / PCB40).',
       'Yêu cầu: Phân tích nguyên nhân khả dĩ và đề xuất checklist kiểm tra theo thứ tự ưu tiên cho vấn đề: "{{TASK_TITLE}}".',
       'Chi tiết ghi nhận: {{TASK_DESC}}.',
       'Ưu tiên câu trả lời ngắn gọn, thực chiến, tham chiếu ngưỡng an toàn trong mill_snapshot.md.'
@@ -298,6 +302,48 @@ export function initVicemLogos() {
       else onFail();
     }
   });
+}
+
+export function formatErrorVi(err) {
+  const raw = String((err && err.message) || err || '').trim();
+  if (!raw) return 'Đã xảy ra lỗi không xác định. Vui lòng thử lại.';
+  const low = raw.toLowerCase();
+  if (low.includes('failed to fetch') || low.includes('networkerror') || low.includes('load failed')) {
+    return 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng Internet rồi thử lại.';
+  }
+  if (low.includes('aborterror') || low.includes('timed out') || low.includes('timeout')) {
+    return 'Quá thời gian chờ phản hồi từ máy chủ. Vui lòng thử lại.';
+  }
+  if (low.includes('no longer available') || low.includes('deprecated') || (low.includes('model') && low.includes('not found'))) {
+    return 'Mô hình Gemini đang chọn đã ngừng hỗ trợ. Vui lòng chọn mô hình khác trong danh sách.';
+  }
+  if (low.includes('api key not valid') || low.includes('api_key_invalid')) {
+    return 'Khóa API Gemini không hợp lệ. Vui lòng kiểm tra lại cấu hình máy chủ.';
+  }
+  if (low.includes('quota') || low.includes('resource_exhausted') || low.includes('rate limit')) {
+    return 'Gemini đang chạm giới hạn lượt gọi. Vui lòng chờ vài giây hoặc đổi sang mô hình Flash-Lite.';
+  }
+  if (low.includes('overloaded') || low.includes('service unavailable') || low.includes('http 503')) {
+    return 'Máy chủ đang quá tải tạm thời. Vui lòng thử lại sau ít giây.';
+  }
+  if (low.includes('unauthorized_remote_bridge')) {
+    return 'Phiên kết nối từ xa chưa hợp lệ. Vui lòng tải lại trang.';
+  }
+  if (low.includes('local_only')) {
+    return 'Thao tác này chỉ thực hiện được trực tiếp trên máy trạm.';
+  }
+  if (low.includes('unexpected token') || low.includes('json')) {
+    return 'Dữ liệu phản hồi chưa đúng định dạng. Vui lòng thử lại.';
+  }
+  const httpMatch = raw.match(/HTTP\s*(\d{3})/i);
+  if (httpMatch) {
+    const code = Number(httpMatch[1]);
+    if (code === 401 || code === 403) return 'Không có quyền truy cập hoặc phiên đăng nhập đã hết hạn.';
+    if (code === 404) return 'Không tìm thấy đường dẫn hoặc tài nguyên yêu cầu.';
+    if (code >= 500) return `Lỗi máy chủ tạm thời (mã ${code}). Vui lòng thử lại sau.`;
+    return `Yêu cầu không thành công (mã ${code}).`;
+  }
+  return raw;
 }
 
 export function refreshIcons() {

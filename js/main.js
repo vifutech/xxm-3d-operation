@@ -13,27 +13,30 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223c';
+} from './api.js?v=20261223d';
 import {
   appendAssistantLog,
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   openShift3ConfirmModal,
+  renderAntigravityQueue,
   runAiTaskWorkflow,
-  submitVoiceQuery
-} from './assistant.js?v=20261223c';
+  submitVoiceQuery,
+  syncGeminiModelsUi
+} from './assistant.js?v=20261223d';
 import {
   PORTAL_LINKS,
   escapeHtml,
   formatClock,
   formatDueDisplay,
+  formatErrorVi,
   formatMailTag,
   getCurrentShiftInfo,
   initVicemLogos,
   isTaskOverdue,
   refreshIcons
-} from './config.js?v=20261223c';
+} from './config.js?v=20261223d';
 import {
   initKanbanBindings,
   moveTaskWithSync,
@@ -41,8 +44,8 @@ import {
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223c';
-import { VicemScene3D } from './scene3d.js?v=20261223c';
+} from './kanban.js?v=20261223d';
+import { VicemScene3D } from './scene3d.js?v=20261223d';
 import {
   clearSession,
   emit,
@@ -245,7 +248,7 @@ function renderShiftAndCoreHud() {
         </div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Tro bay: <strong>${fmtInt(q.xeChoTroBay)}</strong> xe ${Array.isArray(q.troBayByNpp) && q.troBayByNpp.length ? `(${q.troBayByNpp.map((n) => `${escapeHtml(n.name)}: ${fmtInt(n.canLan1 || 0)}/${fmtInt(n.daXepLuot || 0)}`).join(' • ')})` : (q.troBayDetail ? `(${escapeHtml(q.troBayDetail)})` : '')}</div>
         <div style="font-size:0.76rem;color:var(--text-secondary)">Clinker: <strong>${fmtInt(q.xeChoClinker)}</strong> xe ${q.clinkerDetail ? `(${escapeHtml(q.clinkerDetail)})` : ''}</div>
-        <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe chờ bãi ${q.xiMangTongNhaMay != null ? `• Trong NM: <strong>${fmtInt(q.xiMangTongNhaMay)}</strong>` : ''} ${q.xiMangDangNhan ? `(Đang nhận: ${fmtInt(q.xiMangDangNhan)})` : ''} ${q.xiMangDetail ? `• ${escapeHtml(q.xiMangDetail)}` : ''}</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">Xi măng: <strong>${fmtInt(q.xeChoXiMang)}</strong> xe ${q.xiMangDetail ? `(${escapeHtml(q.xiMangDetail)})` : ''} ${q.xiMangStageDetail ? `• ${escapeHtml(q.xiMangStageDetail)}` : ''}</div>
       </div>
     `;
   }
@@ -373,11 +376,12 @@ function renderTelemetryPanel() {
           </div>
           <span class="tele-q-val">${fmtInt(q.xeChoClinker)}<span class="tele-unit">xe</span></span>
         </div>
-        <div class="inv-queue-card is-blue" title="${escapeHtml(q.xiMangPlantDetail ? `Tổng trong NM: ${fmtInt(q.xiMangTongNhaMay)} xe (${q.xiMangPlantDetail}) • Đang nhận: ${fmtInt(q.xiMangDangNhan || 0)}` : '')}">
+        <div class="inv-queue-card is-blue" title="${escapeHtml(q.xiMangStageDetail || q.xiMangPlantDetail || 'Từ QLGH')}">
           <span class="inv-q-icon"><i data-lucide="package"></i></span>
           <div class="tele-q-info">
             <span class="tele-q-name">Nhận Xi măng</span>
             <span class="tele-q-sub">${escapeHtml(q.xiMangDetail || 'Từ QLGH')}</span>
+            ${q.xiMangStageDetail ? `<span class="tele-q-sub" style="opacity:0.86">${escapeHtml(q.xiMangStageDetail)}</span>` : ''}
           </div>
           <span class="tele-q-val">${fmtInt(q.xeChoXiMang)}<span class="tele-unit">xe</span></span>
         </div>
@@ -489,7 +493,7 @@ async function openPortalConnectModal(preserveWorkBanner = false) {
       banner.className = `portal-bridge-banner ${bridgeOnline ? 'is-online' : 'is-offline'}`;
       if (bridgeOnline) {
         banner.innerHTML = h.remote
-          ? `<span><strong>Kết nối từ xa qua Cloudflare Tunnel</strong> (Đọc trực tiếp máy trạm LM35.3)</span><span class="status-pill status-fresh">Sẵn sàng</span>`
+          ? `<span><strong>Kết nối từ xa qua Cloudflare Tunnel</strong> (Đọc trực tiếp máy trạm LM 53.3+3)</span><span class="status-pill status-fresh">Sẵn sàng</span>`
           : `<span><strong>Cầu nối máy trạm đang bật</strong> (Cục bộ 127.0.0.1:8788 • 0% Chrome)</span><span class="status-pill status-fresh">Sẵn sàng</span>`;
       } else {
         banner.innerHTML = `<span>Chưa kết nối được cầu nối cục bộ.</span><span class="status-pill status-stale">Chờ cầu nối</span>`;
@@ -990,7 +994,12 @@ async function enterAppAndLoadData() {
   state.kpiItems = Array.isArray(data.kpiItems) ? data.kpiItems : [];
   if (Array.isArray(data.skills) && data.skills.length > 0) saveAiSkills(data.skills);
   if (Array.isArray(data.chatSessions) && data.chatSessions.length > 0) saveChatSessions(data.chatSessions);
-  if (data.meta) state.meta = data.meta;
+  if (data.meta) {
+    state.meta = data.meta;
+    if (Array.isArray(data.meta.geminiModels) && data.meta.geminiModels.length > 0) {
+      syncGeminiModelsUi(data.meta.geminiModels);
+    }
+  }
   if (data.remoteBridge) state.remoteBridge = data.remoteBridge;
   if (data.user) state.user = data.user;
 
@@ -1271,6 +1280,11 @@ function bindGlobalUi() {
     onOpenSkills: () => {
       openSkillModal(null, notify);
       updateBackdrop();
+    },
+    onRequestDelete: confirmDeleteTask,
+    onEditTask: (task) => {
+      openTaskModal(task);
+      updateBackdrop();
     }
   });
   initVoiceAssistant({
@@ -1420,7 +1434,7 @@ function bindGlobalUi() {
       notify(`Xin chào ${res.user.displayName || res.user.username}!`);
     } catch (err) {
       btn.classList.remove('is-racing');
-      showAuthError(err.message || 'Đăng nhập thất bại.');
+      showAuthError(formatErrorVi(err));
     } finally {
       btn.classList.remove('is-racing');
       btn.disabled = false;
@@ -1450,6 +1464,7 @@ function registerStoreListeners() {
       renderLeftSidebar();
       renderKanbanFilters();
       renderKanbanBoard(notify);
+      renderAntigravityQueue(notify);
       if (state.selectedNodeId) renderNodeDrawer(state.selectedNodeId);
     }
     if (topic === 'all') {

@@ -5,18 +5,18 @@
   "items": [
     {
       "id": "doc-lm53-vibration",
-      "title": "Biên bản theo dõi rung động Loesche 53.3 (mẫu)",
+      "title": "Biên bản theo dõi rung động Loesche LM 53.3+3 (mẫu)",
       "type": "markdown",
-      "unit": "LM53.3",
+      "unit": "LM 53.3+3",
       "date": "2026-12-16",
       "path": "./knowledge-rag/tier3-deep-archive/sample_lm53_vibration_report.md",
       "estTokens": 280
     },
     {
       "id": "doc-lm35-fineness-pc40",
-      "title": "Ghi chú hiệu chỉnh độ mịn PC40 trên Loesche LM53.3 (mẫu)",
+      "title": "Ghi chú hiệu chỉnh độ mịn PC40 trên Loesche LM 53.3+3 (mẫu)",
       "type": "markdown",
-      "unit": "LM53.3",
+      "unit": "LM 53.3+3",
       "date": "2026-12-17",
       "path": "./knowledge-rag/tier3-deep-archive/sample_lm35_fineness_pc40_note.md",
       "estTokens": 240
@@ -25,7 +25,7 @@
       "id": "trend-dp-placeholder",
       "title": "Mô tả trend chênh áp DP & nhiệt độ ra máy nghiền (ảnh mẫu chưa đính kèm)",
       "type": "image-note",
-      "unit": "LM53.3",
+      "unit": "LM 53.3+3",
       "date": "2026-12-19",
       "path": "",
       "summary": "Thay mục này bằng đường dẫn ảnh PNG trend SCADA đã ẩn thông tin nhạy cảm (ví dụ ./knowledge-rag/tier3-deep-archive/trend_dp_sample.png).",

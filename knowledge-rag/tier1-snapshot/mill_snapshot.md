@@ -3,7 +3,7 @@
 > Giữ file này dưới ~350 từ để tiết kiệm token mỗi lượt hỏi Trợ lý Gemini. Chỉ lưu thông số tham chiếu kỹ thuật, KHÔNG đưa dữ liệu nhạy cảm.
 
 ## Thiết bị chính Khu Nghiền
-- **Máy nghiền đứng Loesche LM53.3** — sản xuất **PC40 / PCB40**.
+- **Máy nghiền đứng Loesche LM 53.3+3** — sản xuất **PC40 / PCB40**.
 - Lưu ý: Khi chuyển mác giữa PC40 và PCB40, cần xả sạch phễu/đường vận chuyển, kiểm tra lại tỷ lệ clinker – thạch cao – phụ gia và hướng van silo đích trước khi tăng tải.
 
 ## Dải thông số vận hành tham chiếu (mẫu chuẩn chỉnh lại theo thực tế nhà máy)
