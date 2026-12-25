@@ -10,8 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261223p';
-import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261223p';
+} from './api.js?v=20261225a';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261225a';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -25,8 +25,8 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223p';
-import { buildPlanMateContext } from './plan-mate.js?v=20261223p';
+} from './config.js?v=20261225a';
+import { buildPlanMateContext } from './plan-mate.js?v=20261225a';
 import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {

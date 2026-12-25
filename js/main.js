@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261223p';
+} from './api.js?v=20261225a';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261223p';
+} from './assistant.js?v=20261225a';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,16 +34,16 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261223p';
+} from './config.js?v=20261225a';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261223p';
-import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261223p';
-import { VicemScene3D } from './scene3d.js?v=20261223p';
+} from './kanban.js?v=20261225a';
+import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261225a';
+import { VicemScene3D } from './scene3d.js?v=20261225a';
 import {
   clearSession,
   emit,
@@ -946,11 +946,18 @@ function syncSceneSidebarOffset() {
 
 let bootQueueRefreshInFlight = false;
 let bootLiveTelemetryReady = false;
+let pendingRemoteRetryAfterBoot = false;
 
 async function refreshLiveQueuesOnBoot() {
-  if (bootQueueRefreshInFlight || telemetryRefreshInFlight) return;
+  if (bootQueueRefreshInFlight || telemetryRefreshInFlight) {
+    if (!bootLiveTelemetryReady && state.remoteBridge?.url && state.remoteBridge?.token) {
+      pendingRemoteRetryAfterBoot = true;
+    }
+    return;
+  }
   bootQueueRefreshInFlight = true;
   telemetryRefreshInFlight = true;
+  pendingRemoteRetryAfterBoot = false;
   setRefreshButtonsBusy(true);
   try {
     // 1. Hiện tức thì bản cục bộ mới nhất từ cầu nối (~4ms)
@@ -977,6 +984,10 @@ async function refreshLiveQueuesOnBoot() {
     setRefreshButtonsBusy(false);
     bootQueueRefreshInFlight = false;
     telemetryRefreshInFlight = false;
+    if (pendingRemoteRetryAfterBoot && !bootLiveTelemetryReady && state.remoteBridge?.url && state.remoteBridge?.token) {
+      pendingRemoteRetryAfterBoot = false;
+      refreshLiveQueuesOnBoot();
+    }
   }
 }
 

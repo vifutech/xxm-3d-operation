@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261223p';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261225a';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;
@@ -380,6 +380,17 @@ async function fetchLocalBridge(path, options = {}, timeoutMs = 8000, allowRemot
       } catch {
         throw remoteErr;
       }
+    }
+  }
+
+  // Khi gọi từ điện thoại/trình duyệt ngoài đã có sẵn remoteBridge: ưu tiên gọi thẳng Cloudflare Tunnel
+  if (path === '/api/health' && !isLocalhostPage() && allowRemote && state.remoteBridge?.url && state.remoteBridge?.token) {
+    try {
+      const remoteRes = await fetchRemoteWithRetry(path, options, timeoutMs);
+      preferredBridgeRoute = 'remote';
+      return remoteRes;
+    } catch {
+      // Nếu tunnel đổi thì thử fallback về local bên dưới
     }
   }
 
