@@ -89,11 +89,27 @@ ALLOWED_CORS_ORIGINS = {
 }
 
 _sync_lock = threading.Lock()
+_log_lock = threading.Lock()
+_json_lock = threading.Lock()
+LOG_PATH = SCRIPT_DIR / "sync_bridge.log"
 
 
 def log(msg: str) -> None:
     ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+    line = f"[{ts}] {msg}"
+    with _log_lock:
+        try:
+            if LOG_PATH.exists() and LOG_PATH.stat().st_size > 2 * 1024 * 1024:
+                LOG_PATH.write_text("", encoding="utf-8")
+            with LOG_PATH.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:
+            pass
+    if sys.stdout is not None:
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
 
 
 def load_json(path: Path, default: Any = None) -> Any:
@@ -104,11 +120,12 @@ def load_json(path: Path, default: Any = None) -> Any:
 
 
 def save_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    tmp.replace(path)
+    with _json_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        tmp.replace(path)
 
 
 # ==============================================================================
@@ -959,11 +976,141 @@ def _read_bcsx_sheet_fast(xlsx_path: Path, sheet_name: str) -> Optional[Dict[str
                             break
                     elem.clear()
 
+    if vals.get("I17") is None or vals.get("F44") is None:
+        try:
+            fb = _eval_bcsx_formulas_fallback(xlsx_path, sheet_name, targets)
+            for k, v in fb.items():
+                if vals.get(k) is None and v is not None:
+                    vals[k] = v
+        except Exception as exc:
+            log(f"Lỗi tính fallback công thức BCSX sheet {sheet_name}: {exc}")
+
     with _bcsx_cache_lock:
         if len(_bcsx_cache) > 16:
             _bcsx_cache.clear()
         _bcsx_cache[cache_key] = dict(vals)
     return vals
+
+
+def _col_to_idx(col: str) -> int:
+    n = 0
+    for ch in col.upper():
+        n = n * 26 + (ord(ch) - 64)
+    return n
+
+
+def _idx_to_col(n: int) -> str:
+    s = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _eval_bcsx_formulas_fallback(xlsx_path: Path, sheet_name: str, targets: Set[str]) -> Dict[str, Optional[float]]:
+    """Tự tính lại công thức XML (SUM, +, -, *, /, tham chiếu liên sheet) khi file Excel bị openpyxl lưu mất cache <v>."""
+    ns = {
+        "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    }
+    sheets: Dict[str, Dict[str, Tuple[Optional[float], Optional[str]]]] = {}
+    with zipfile.ZipFile(xlsx_path, "r") as z:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rmap = {el.attrib["Id"]: el.attrib["Target"] for el in rels}
+        names = set(z.namelist())
+        for sh in wb.findall(".//m:sheet", ns):
+            sname = sh.attrib.get("name", "")
+            rid = sh.attrib.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", "")
+            raw_tgt = rmap.get(rid, "")
+            tgt = "xl/" + raw_tgt.lstrip("/").replace("xl/", "")
+            if tgt not in names:
+                continue
+            cells: Dict[str, Tuple[Optional[float], Optional[str]]] = {}
+            root = ET.fromstring(z.read(tgt))
+            for c in root.findall(".//m:c", ns):
+                ref = c.attrib.get("r", "").upper()
+                t = c.attrib.get("t", "")
+                f_el = c.find("m:f", ns)
+                v_el = c.find("m:v", ns)
+                val: Optional[float] = None
+                if t not in ("s", "str") and v_el is not None and v_el.text not in (None, ""):
+                    try:
+                        val = float(v_el.text)
+                    except ValueError:
+                        val = None
+                formula = f_el.text if (f_el is not None and f_el.text) else None
+                if val is not None or formula:
+                    cells[ref] = (val, formula)
+            sheets[sname] = cells
+
+    memo: Dict[Tuple[str, str], float] = {}
+
+    def _eval_cell(sname: str, ref: str, depth: int = 0) -> float:
+        if depth > 40:
+            return 0.0
+        clean_ref = ref.replace("$", "").upper()
+        key = (sname, clean_ref)
+        if key in memo:
+            return memo[key]
+        cell = sheets.get(sname, {}).get(clean_ref)
+        if not cell:
+            return 0.0
+        val, formula = cell
+        if val is not None:
+            memo[key] = val
+            return val
+        if not formula:
+            return 0.0
+        res = _eval_expr(sname, formula, depth + 1)
+        memo[key] = res
+        return res
+
+    def _eval_expr(sname: str, expr: str, depth: int) -> float:
+        expr = expr.strip().lstrip("=")
+
+        def _repl_sum(m: re.Match[str]) -> str:
+            total = 0.0
+            for part in m.group(1).split(","):
+                part = part.strip()
+                if ":" in part:
+                    a, b = part.split(":", 1)
+                    sh = sname
+                    if "!" in a:
+                        sh, a = a.rsplit("!", 1)
+                        sh = sh.strip("'")
+                    if "!" in b:
+                        _, b = b.rsplit("!", 1)
+                    ma = re.match(r"\$?([A-Z]+)\$?(\d+)", a.upper())
+                    mb = re.match(r"\$?([A-Z]+)\$?(\d+)", b.upper())
+                    if ma and mb:
+                        c1, r1 = _col_to_idx(ma.group(1)), int(ma.group(2))
+                        c2, r2 = _col_to_idx(mb.group(1)), int(mb.group(2))
+                        for cc in range(min(c1, c2), max(c1, c2) + 1):
+                            for rr in range(min(r1, r2), max(r1, r2) + 1):
+                                total += _eval_cell(sh, f"{_idx_to_col(cc)}{rr}", depth)
+                else:
+                    total += _eval_expr(sname, part, depth)
+            return str(total)
+
+        expr = re.sub(r"SUM\(([^()]*)\)", _repl_sum, expr, flags=re.I)
+        expr = re.sub(r"'([^']+)'!\$?([A-Z]+)\$?(\d+)", lambda m: str(_eval_cell(m.group(1), m.group(2) + m.group(3), depth)), expr)
+        expr = re.sub(r"([A-Za-z0-9_]+)!\$?([A-Z]+)\$?(\d+)", lambda m: str(_eval_cell(m.group(1), m.group(2) + m.group(3), depth)), expr)
+        expr = re.sub(r"\b\$?([A-Z]{1,3})\$?(\d+)\b", lambda m: str(_eval_cell(sname, m.group(1) + m.group(2), depth)), expr)
+        if not re.match(r"^[0-9eE+\-*/().\s]+$", expr):
+            return 0.0
+        try:
+            return float(eval(expr, {"__builtins__": {}}, {}))
+        except Exception:
+            return 0.0
+
+    out: Dict[str, Optional[float]] = {k: None for k in targets}
+    if sheet_name not in sheets:
+        return out
+    for t in targets:
+        if t in sheets[sheet_name]:
+            out[t] = _eval_cell(sheet_name, t)
+    return out
 
 
 def collect_bcsx_inventory(config: Optional[Dict[str, Any]] = None, force_reload: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
@@ -1806,24 +1953,28 @@ $ns = $o.GetNamespace('MAPI')
 $store = $ns.Stores | Where-Object {{ $_.DisplayName -eq '{store_name}' }} | Select-Object -First 1
 if (-not $store) {{ '[]'; exit 0 }}
 $f = $store.GetRootFolder().Folders.Item('{folder_name}')
-$items = $f.Items
-$items.Sort('[ReceivedTime]', $true)
+# Dùng Folder.GetTable() chỉ đọc EntryID/Subject/ReceivedTime (KHÔNG chạm SenderName/Body)
+# để tránh hộp thoại cảnh báo bảo mật của Outlook Object Model Guard.
+$tbl = $f.GetTable("[MessageClass] = 'IPM.Note'")
+$tbl.Columns.RemoveAll()
+[void]$tbl.Columns.Add('EntryID')
+[void]$tbl.Columns.Add('Subject')
+[void]$tbl.Columns.Add('ReceivedTime')
+$tbl.Sort('[ReceivedTime]', $true)
 $cutoff = [datetime]'{cutoff_str}'
 $res = @()
 $cnt = 0
-foreach ($m in $items) {{
-  if ($cnt -ge 60) {{ break }}
+while (-not $tbl.EndOfTable -and $cnt -lt 60) {{
+  $row = $tbl.GetNextRow()
   $cnt++
-  if ($m.Class -ne 43) {{ continue }}
-  if ($m.ReceivedTime -lt $cutoff) {{ break }}
-  $b = ([string]($m.Body)) -replace "`r`n", "`n"
-  $take = [Math]::Min($b.Length, 1200)
+  $rt = $row.Item('ReceivedTime')
+  if ($rt -and $rt -lt $cutoff) {{ break }}
   $res += [pscustomobject]@{{
-    entryId = [string]$m.EntryID
-    subject = [string]$m.Subject
-    sender = [string]$m.SenderName
-    receivedAt = $m.ReceivedTime.ToString('yyyy-MM-ddTHH:mm:ss+07:00')
-    body = $b.Substring(0, $take)
+    entryId = [string]$row.Item('EntryID')
+    subject = [string]$row.Item('Subject')
+    sender = '{label.replace("'", "''")}'
+    receivedAt = if ($rt) {{ ([datetime]$rt).ToString('yyyy-MM-ddTHH:mm:ss+07:00') }} else {{ (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss+07:00') }}
+    body = ''
   }}
 }}
 $res | ConvertTo-Json -Compress -Depth 3
@@ -1834,7 +1985,7 @@ $res | ConvertTo-Json -Compress -Depth 3
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=45,
+                timeout=60,
             )
             raw = (proc.stdout or "").strip()
             if not raw:
@@ -1906,19 +2057,23 @@ def scan_outlook_folders(
         if folder is None:
             continue
         try:
-            items = folder.Items
-            items.Sort("[ReceivedTime]", True)
+            # Dùng Folder.GetTable() chỉ đọc metadata không bị chặn (EntryID, Subject, ReceivedTime)
+            # để không kích hoạt popup bảo mật của Outlook Object Model Guard.
+            table = folder.GetTable("[MessageClass] = 'IPM.Note'")
+            cols = table.Columns
+            cols.RemoveAll()
+            cols.Add("EntryID")
+            cols.Add("Subject")
+            cols.Add("ReceivedTime")
+            table.Sort("[ReceivedTime]", True)
         except Exception:
             continue
         count = 0
-        for item in items:
-            if count >= 60:
-                break
+        while not table.EndOfTable and count < 60:
             count += 1
             try:
-                if getattr(item, "Class", None) != 43:
-                    continue
-                recv_raw = getattr(item, "ReceivedTime", None)
+                row = table.GetNextRow()
+                recv_raw = row.Item("ReceivedTime")
                 if recv_raw is not None:
                     recv_dt = dt.datetime(recv_raw.year, recv_raw.month, recv_raw.day, recv_raw.hour, recv_raw.minute, recv_raw.second)
                     if recv_dt < cutoff:
@@ -1926,14 +2081,14 @@ def scan_outlook_folders(
                     recv_iso = recv_dt.isoformat()
                 else:
                     recv_iso = dt.datetime.now().isoformat()
-                entry_id = str(getattr(item, "EntryID", "")).strip()
+                entry_id = str(row.Item("EntryID") or "").strip()
                 if not entry_id or entry_id in seen_ids:
                     continue
-                subject = clean_mail_subject(str(getattr(item, "Subject", "")).strip())
+                subject = clean_mail_subject(str(row.Item("Subject") or "").strip())
                 if not subject:
                     continue
-                sender = str(getattr(item, "SenderName", "")).strip()
-                snippet = summarize_mail_body(str(getattr(item, "Body", "") or ""))
+                sender = str(label).strip()
+                snippet = ""
                 node_id = infer_node_id(subject, snippet, default_node, rules)
                 priority = "high" if any(k in subject.lower() for k in ("khẩn", "gấp", "urgent", "sự cố", "dừng máy")) else "medium"
                 collected.append({
@@ -2324,9 +2479,9 @@ def find_cloudflared_executable() -> Optional[str]:
     return None
 
 
-def start_cloudflare_tunnel_loop(config: Dict[str, Any], port: int, remote_token: str) -> Dict[str, Any]:
-    """Khởi chạy cloudflared ẩn & tự đăng ký URL https://*.trycloudflare.com lên Apps Script."""
-    holder: Dict[str, Any] = {"proc": None, "url": ""}
+def start_cloudflare_tunnel_loop(config: Dict[str, Any], port: int, remote_token: str, state_path: Path) -> Dict[str, Any]:
+    """Khởi chạy cloudflared ẩn & tự đăng ký URL https://*.trycloudflare.com lên Apps Script (có retry khi mạng chưa sẵn sàng)."""
+    holder: Dict[str, Any] = {"proc": None, "url": "", "registered": False}
     exe = find_cloudflared_executable()
     if not exe or not config.get("cloudflare_tunnel_enabled", True):
         if not exe:
@@ -2336,6 +2491,36 @@ def start_cloudflare_tunnel_loop(config: Dict[str, Any], port: int, remote_token
     apps_url = str(config.get("apps_script_url", "")).strip()
     bridge_key = str(config.get("bridge_api_key", "")).strip()
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def _register_with_retry(tunnel_url: str, target_proc: Any) -> None:
+        if not (apps_url and bridge_key and "YOUR_DEPLOYMENT_ID" not in apps_url):
+            return
+        while holder.get("proc") is target_proc and holder.get("url") == tunnel_url:
+            try:
+                res = post_to_apps_script(
+                    apps_url,
+                    {
+                        "action": "bridge_register_tunnel",
+                        "bridgeKey": bridge_key,
+                        "tunnelUrl": tunnel_url,
+                        "remoteToken": remote_token,
+                    },
+                )
+                if isinstance(res, dict) and res.get("ok"):
+                    holder["registered"] = True
+                    log(f"Đăng ký Cloudflare Tunnel -> Apps Script: {res}")
+                    try:
+                        st = load_json(state_path, default={}) or {}
+                        st["tunnel_url"] = tunnel_url
+                        st["tunnel_registered_at"] = dt.datetime.now().isoformat()
+                        save_json(state_path, st)
+                    except Exception:
+                        pass
+                    return
+                log(f"Phản hồi đăng ký Tunnel chưa thành công: {res} (sẽ thử lại sau 10s)")
+            except Exception as exc:
+                log(f"Lỗi đăng ký Tunnel -> Apps Script: {exc} (sẽ thử lại sau 10s)")
+            time.sleep(10)
 
     def _runner() -> None:
         while True:
@@ -2351,30 +2536,24 @@ def start_cloudflare_tunnel_loop(config: Dict[str, Any], port: int, remote_token
                     creationflags=creationflags,
                 )
                 holder["proc"] = proc
-                registered = False
+                holder["registered"] = False
+                seen_url = False
                 if proc.stdout is not None:
                     for line in proc.stdout:
                         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-                        if m and not registered:
+                        if m and not seen_url:
+                            seen_url = True
                             tunnel_url = m.group(0)
                             holder["url"] = tunnel_url
                             log(f"Cloudflare Tunnel sẵn sàng: {tunnel_url}")
-                            if apps_url and bridge_key and "YOUR_DEPLOYMENT_ID" not in apps_url:
-                                try:
-                                    res = post_to_apps_script(
-                                        apps_url,
-                                        {
-                                            "action": "bridge_register_tunnel",
-                                            "bridgeKey": bridge_key,
-                                            "tunnelUrl": tunnel_url,
-                                            "remoteToken": remote_token,
-                                        },
-                                    )
-                                    log(f"Đăng ký Cloudflare Tunnel -> Apps Script: {res}")
-                                    registered = True
-                                except Exception as exc:
-                                    log(f"Lỗi đăng ký Tunnel -> Apps Script: {exc}")
+                            threading.Thread(
+                                target=_register_with_retry,
+                                args=(tunnel_url, proc),
+                                daemon=True,
+                                name="TunnelRegisterRetry",
+                            ).start()
                 proc.wait()
+                log(f"Cloudflare Tunnel đã dừng (code={proc.returncode}) — tự khởi động lại sau 5s...")
             except Exception as exc:
                 log(f"Lỗi Cloudflare Tunnel: {exc}")
             finally:
@@ -2405,6 +2584,15 @@ def main() -> int:
 
     if args.serve:
         port = int(config.get("local_server_port", 8788))
+        # Chống chạy trùng 2 tiến trình sync_bridge cùng cổng 8788
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as chk:
+                if chk.status == 200:
+                    log(f"sync_bridge đã đang chạy sẵn trên cổng {port} — thoát phiên trùng.")
+                    return 0
+        except Exception:
+            pass
+
         remote_token = str(config.get("remote_bridge_token") or "").strip()
         if not remote_token:
             remote_token = secrets.token_hex(24)
@@ -2415,7 +2603,7 @@ def main() -> int:
             mail_sec = mail_mins * 60
             log(f"Luồng đồng bộ nền đã bật: Mail BQD mỗi {mail_mins} phút (Tồn kho BCSX & Xe chờ nạp tức thì khi mở app, KHÔNG tự ghi Google Sheets).")
             # Làm nóng cục bộ (cookie NMBP/QLGH, cache BCSX) — 0 lượt ghi Google Sheets
-            time.sleep(1.0)
+            time.sleep(1.5)
             try:
                 run_sync_cycle(config, args.state, dry_run=False, skip_outlook=True, push_sheets=False)
             except Exception as exc:
@@ -2428,7 +2616,7 @@ def main() -> int:
                     log(f"Lỗi đồng bộ Mail BQD định kỳ: {exc}")
 
         threading.Thread(target=_periodic_loop, daemon=True, name="PeriodicSync").start()
-        tunnel_holder = start_cloudflare_tunnel_loop(config, port, remote_token)
+        tunnel_holder = start_cloudflare_tunnel_loop(config, port, remote_token, args.state)
 
         socketserver.TCPServer.allow_reuse_address = True
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_bridge_handler(config, args.config, args.state, remote_token))
