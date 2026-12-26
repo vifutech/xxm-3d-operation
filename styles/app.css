@@ -951,6 +951,26 @@ textarea {
   height: 100% !important;
 }
 
+/* Soft ambient edge glows behind sidebars so translucent glass keeps depth */
+.app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(360px 440px at 8% 58%, rgba(56, 189, 248, 0.24) 0%, rgba(30, 64, 175, 0.09) 48%, transparent 74%),
+    radial-gradient(380px 460px at 92% 46%, rgba(14, 165, 233, 0.22) 0%, rgba(99, 102, 241, 0.08) 50%, transparent 74%);
+  opacity: 0.72;
+}
+
+[data-theme='light'] .app-shell::before {
+  background:
+    radial-gradient(360px 420px at 8% 55%, rgba(255, 255, 255, 0.42) 0%, rgba(186, 224, 255, 0.16) 50%, transparent 74%),
+    radial-gradient(380px 440px at 92% 44%, rgba(255, 255, 255, 0.38) 0%, rgba(196, 228, 255, 0.15) 50%, transparent 74%);
+  opacity: 0.68;
+}
+
 /* Projected 2D Glass Node Labels */
 .node-labels-layer {
   position: fixed;
@@ -973,11 +993,14 @@ textarea {
   border: 1px solid var(--glass-border);
   border-top-color: var(--glass-border-hi);
   border-left-color: var(--glass-border-hi);
+  border-bottom-color: color-mix(in srgb, var(--node-color, #38bdf8) 62%, transparent);
   background-color: var(--glass-bg);
   background-image: var(--glass-sheen-grad);
   backdrop-filter: blur(var(--glass-blur-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   -webkit-backdrop-filter: blur(var(--glass-blur-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  box-shadow: var(--glass-shadow);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 -3px 10px color-mix(in srgb, var(--node-color, #38bdf8) 22%, transparent);
   text-shadow: var(--glass-text-shadow);
   cursor: pointer;
   transition: border-color 0.18s, box-shadow 0.18s, opacity 0.15s;
@@ -1149,13 +1172,18 @@ textarea {
   transform: translateX(-50%);
   bottom: 16px;
   z-index: 15;
-  padding: 6px 14px;
+  padding: 5px 14px;
   border-radius: var(--radius-pill);
-  font-size: 0.71rem;
+  font-size: 0.70rem;
   color: var(--text-secondary);
-  pointer-events: none;
+  pointer-events: auto;
   white-space: nowrap;
-  transition: left 0.25s var(--ease-out);
+  opacity: 0.62;
+  transition: left 0.25s var(--ease-out), opacity 0.2s ease;
+}
+
+.viewport-hint:hover {
+  opacity: 1;
 }
 
 /* ============================================================================
@@ -2130,16 +2158,17 @@ textarea {
  * ============================================================================ */
 .left-sidebar {
   position: fixed;
-  top: 88px;
+  top: 84px;
   left: 14px;
-  bottom: 16px;
   width: 268px;
+  height: fit-content;
+  max-height: calc(100vh - 102px);
   z-index: 25;
   border-radius: var(--radius-md);
-  padding: 12px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   overflow: hidden;
 }
 
@@ -2148,6 +2177,8 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--divider);
 }
 
 .sidebar-title {
@@ -2192,6 +2223,9 @@ textarea {
   padding: 7px 9px;
   border-radius: 9px;
   border: 1px solid var(--divider);
+  border-top-color: rgba(255, 255, 255, 0.22);
+  background-image: var(--glass-sheen-grad);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   text-align: left;
   cursor: pointer;
   display: flex;
@@ -2264,7 +2298,10 @@ textarea {
   padding: 8px 9px;
   border-radius: 10px;
   border: 1px solid var(--divider);
+  border-top-color: rgba(255, 255, 255, 0.2);
   background: var(--surface-subtle);
+  background-image: var(--glass-sheen-grad);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -2306,7 +2343,7 @@ textarea {
 
 .sidebar-expand-btn {
   position: fixed;
-  top: 88px;
+  top: 84px;
   left: 14px;
   z-index: 26;
   width: 40px;
@@ -2321,10 +2358,11 @@ textarea {
 /* Right Inventory Panel (Quản lý tồn) */
 .right-telemetry-panel {
   position: fixed;
-  top: 82px;
+  top: 84px;
   right: 14px;
   width: 356px;
-  max-height: calc(100vh - 184px);
+  height: fit-content;
+  max-height: calc(100vh - 178px);
   z-index: 25;
   border-radius: var(--radius-md);
   padding: 11px 12px;
@@ -2332,14 +2370,9 @@ textarea {
   flex-direction: column;
   gap: 8px;
   overflow: hidden;
-  border: 1px solid var(--glass-border);
-  border-top-color: var(--glass-border-hi);
-  border-left-color: var(--glass-border-hi);
-  box-shadow: var(--glass-shadow);
 }
 
 [data-theme='light'] .right-telemetry-panel {
-  border-color: rgba(14, 165, 233, 0.35);
   box-shadow: var(--glass-shadow);
 }
 
@@ -2429,7 +2462,7 @@ textarea {
 
 .telemetry-expand-btn {
   position: fixed;
-  top: 88px;
+  top: 84px;
   right: 14px;
   z-index: 26;
   width: 40px;
@@ -3633,7 +3666,7 @@ textarea {
 .elon-floating-widget {
   position: fixed;
   right: 22px;
-  bottom: 22px;
+  bottom: 28px;
   z-index: 35;
   display: flex;
   flex-direction: column;

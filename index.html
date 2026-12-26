@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261226g" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261226g" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261226h" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261226h" />
 
   <script type="importmap">
     {
@@ -309,11 +309,14 @@
     <!-- Left Overview Sidebar (Tổng thể & Theo phòng ban) -->
     <aside id="left-sidebar" class="left-sidebar glass-panel" aria-label="Tổng quan công việc">
       <div class="sidebar-head">
-        <span class="sidebar-title">
-          <i data-lucide="clipboard-list" class="ic-blue"></i>
-          <span>Tổng quan công việc</span>
-        </span>
-        <div style="display:flex;gap:4px">
+        <div class="inv-head-brand">
+          <span class="inv-head-icon is-left"><i data-lucide="clipboard-list"></i></span>
+          <div class="inv-head-titles">
+            <span class="inv-head-title">Tổng quan công việc</span>
+            <span class="inv-head-sub">Tiến độ &amp; theo cụm</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:4px;flex-shrink:0">
           <button id="sidebar-add-task-btn" type="button" class="btn btn-icon btn-sm" title="Thêm việc mới">
             <i data-lucide="plus" class="ic-green"></i>
           </button>
