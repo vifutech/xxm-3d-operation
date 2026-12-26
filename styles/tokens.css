@@ -1,4 +1,4 @@
-/* XXM 3D OPERATION — Design Tokens (Dark / Light + 3-Variable Crystal Glassmorphism) */
+/* XXM 3D OPERATION — Design Tokens (Dark / Light + 3-Variable Liquid Glassmorphism) */
 :root {
   --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 
@@ -18,6 +18,7 @@
   --glass-sheen-bot: calc(0.03 + var(--glass-shine) * 0.11);
   --glass-rim-hi: calc(0.20 + var(--glass-shine) * 0.56);
   --glass-rim-lo: calc(0.08 + var(--glass-shine) * 0.22);
+  --glass-inner-glow: calc(0.06 + var(--glass-shine) * 0.14);
 
   /* Neon & Semantic Accents */
   --accent-cyan: #00e5ff;
@@ -59,11 +60,14 @@
   --glass-border: rgba(226, 244, 255, calc(var(--glass-rim-lo) + 0.08));
   --glass-border-hi: rgba(255, 255, 255, var(--glass-rim-hi));
   --glass-border-strong: rgba(0, 229, 255, 0.62);
+  /* 2-layer outer shadow (contact + ambient) + 3-layer inner thickness glow */
   --glass-shadow:
-    0 18px 46px rgba(0, 0, 0, 0.46),
-    inset 0 1px 1px rgba(255, 255, 255, calc(var(--glass-shine) * 0.56)),
-    inset 1px 0 1px rgba(255, 255, 255, calc(var(--glass-shine) * 0.24)),
-    inset 0 -1px 2px rgba(0, 229, 255, calc(var(--glass-shine) * 0.20));
+    0 4px 14px rgba(0, 0, 0, 0.32),
+    0 20px 48px rgba(0, 0, 0, 0.44),
+    inset 0 1px 2px rgba(255, 255, 255, calc(var(--glass-shine) * 0.56)),
+    inset 1px 0 2px rgba(255, 255, 255, calc(var(--glass-shine) * 0.28)),
+    inset 0 -2px 5px rgba(0, 229, 255, calc(var(--glass-shine) * 0.20)),
+    inset 0 0 20px rgba(255, 255, 255, var(--glass-inner-glow));
   --glass-glow: 0 0 24px rgba(0, 229, 255, 0.18);
   --glass-text-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
 
@@ -79,11 +83,11 @@
   --backdrop-dim: rgba(2, 6, 14, 0.56);
 }
 
-/* Light Theme (Cool Slate-Sky Daylight so white glass bevels pop cleanly) */
+/* Light Theme (Liquid Glass Cool Neutral Slate-Blue so white glass bevels pop cleanly) */
 [data-theme='light'] {
   color-scheme: light;
-  --bg-canvas: #b8d6f0;
-  --bg-gradient: linear-gradient(180deg, #6ab3ee 0%, #a5d0f2 52%, #d8e9f8 100%);
+  --bg-canvas: #a9b8c7;
+  --bg-gradient: linear-gradient(135deg, #c2ccd6 0%, #98a9ba 55%, #8496aa 100%);
   --glass-tint-rgb: 255, 255, 255;
   --glass-tint-strong-rgb: 244, 249, 255;
   --glass-alpha: calc(0.14 + var(--glass-frost) * 0.44);
@@ -95,22 +99,25 @@
     135deg,
     rgba(255, 255, 255, calc(var(--glass-sheen-top) + 0.12)) 0%,
     rgba(255, 255, 255, var(--glass-sheen-mid)) 48%,
-    rgba(191, 224, 255, calc(var(--glass-sheen-bot) + 0.04)) 100%
+    rgba(220, 234, 248, calc(var(--glass-sheen-bot) + 0.04)) 100%
   );
   --glass-border: rgba(255, 255, 255, calc(var(--glass-rim-lo) + 0.34));
   --glass-border-hi: rgba(255, 255, 255, calc(0.45 + var(--glass-shine) * 0.5));
   --glass-border-strong: rgba(2, 132, 199, 0.58);
+  /* 2-layer outer shadow (contact + ambient) + dual-edge bright molded-glass inset */
   --glass-shadow:
-    0 14px 36px rgba(15, 45, 82, 0.16),
-    inset 0 1px 1px rgba(255, 255, 255, calc(0.35 + var(--glass-shine) * 0.60)),
-    inset 1px 0 1px rgba(255, 255, 255, calc(0.20 + var(--glass-shine) * 0.42)),
-    inset 0 -1px 2px rgba(2, 132, 199, calc(var(--glass-shine) * 0.14));
+    0 4px 12px rgba(28, 43, 64, 0.10),
+    0 20px 44px rgba(22, 36, 56, 0.18),
+    inset 0 2px 3px rgba(255, 255, 255, calc(0.45 + var(--glass-shine) * 0.5)),
+    inset 2px 0 3px rgba(255, 255, 255, calc(0.30 + var(--glass-shine) * 0.4)),
+    inset 0 -3px 6px rgba(255, 255, 255, calc(0.25 + var(--glass-shine) * 0.35)),
+    inset 0 0 18px rgba(255, 255, 255, var(--glass-inner-glow));
   --glass-glow: 0 0 22px rgba(2, 132, 199, 0.18);
   --glass-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
 
   --text-primary: #071a30;
   --text-secondary: #1e3a5a;
-  --text-muted: #466586;
+  --text-muted: #3d5876;
 
   --surface-subtle: rgba(255, 255, 255, 0.24);
   --surface-input: rgba(255, 255, 255, 0.78);
@@ -123,20 +130,24 @@
   --accent-ice: #0369a1;
 }
 
-/* 3rd Variable: --glass-tint presets */
+/* 3rd Variable: data-glass-tint presets (supports both default :root dark and explicit data-theme='dark') */
+:root[data-glass-tint='crystal'],
 [data-theme='dark'][data-glass-tint='crystal'] {
   --glass-tint-rgb: 255, 255, 255;
   --glass-tint-strong-rgb: 14, 22, 36;
   --glass-alpha: calc(0.04 + var(--glass-frost) * 0.26);
 }
+:root[data-glass-tint='ice'],
 [data-theme='dark'][data-glass-tint='ice'] {
   --glass-tint-rgb: 14, 74, 130;
   --glass-tint-strong-rgb: 7, 28, 54;
 }
+:root[data-glass-tint='smoke'],
 [data-theme='dark'][data-glass-tint='smoke'] {
   --glass-tint-rgb: 18, 22, 30;
   --glass-tint-strong-rgb: 10, 12, 18;
 }
+:root[data-glass-tint='navy'],
 [data-theme='dark'][data-glass-tint='navy'] {
   --glass-tint-rgb: 12, 26, 72;
   --glass-tint-strong-rgb: 6, 14, 40;

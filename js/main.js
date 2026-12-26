@@ -46,12 +46,12 @@ import {
 import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226c';
 import { VicemScene3D } from './scene3d.js?v=20261226d';
 import {
-  applyGlassSettings,
   clearSession,
   emit,
   getNodeById,
   getNodeStats,
   loadSavedSession,
+  restoreGlassSettings,
   saveAiSkills,
   saveApiUrl,
   saveChatSessions,
@@ -1665,7 +1665,7 @@ function registerStoreListeners() {
 
 async function bootstrapApp() {
   document.documentElement.setAttribute('data-theme', state.theme);
-  applyGlassSettings();
+  restoreGlassSettings();
   initVicemLogos();
   initGlassSpotlight();
   initDraggableElonWidget();

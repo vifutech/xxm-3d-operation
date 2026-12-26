@@ -71,21 +71,56 @@ export function saveTheme(theme) {
   emit('theme');
 }
 
-export function applyGlassSettings() {
+const GLASS_STORAGE_KEY = 'app_glass_settings_v1';
+
+export function applyGlassSettings({ frost, shine, tint, persist = true } = {}) {
   const root = document.documentElement;
-  const frost = Math.max(0, Math.min(1, Number(state.settings.glassFrost ?? DEFAULT_SETTINGS.glassFrost)));
-  const shine = Math.max(0, Math.min(1, Number(state.settings.glassShine ?? DEFAULT_SETTINGS.glassShine)));
+  const f = Math.max(0, Math.min(1, Number(frost ?? state.settings.glassFrost ?? DEFAULT_SETTINGS.glassFrost)));
+  const s = Math.max(0, Math.min(1, Number(shine ?? state.settings.glassShine ?? DEFAULT_SETTINGS.glassShine)));
   const allowedTints = ['auto', 'crystal', 'ice', 'smoke', 'navy'];
-  const tint = allowedTints.includes(state.settings.glassTint) ? state.settings.glassTint : 'auto';
-  root.style.setProperty('--glass-frost', frost.toFixed(2));
-  root.style.setProperty('--glass-shine', shine.toFixed(2));
-  root.setAttribute('data-glass-tint', tint);
+  const rawTint = tint ?? state.settings.glassTint ?? DEFAULT_SETTINGS.glassTint;
+  const validTint = allowedTints.includes(rawTint) ? rawTint : 'auto';
+
+  state.settings.glassFrost = f;
+  state.settings.glassShine = s;
+  state.settings.glassTint = validTint;
+
+  root.style.setProperty('--glass-frost', f.toFixed(2));
+  root.style.setProperty('--glass-shine', s.toFixed(2));
+  root.setAttribute('data-glass-tint', validTint);
+
+  if (persist) {
+    try {
+      localStorage.setItem(GLASS_STORAGE_KEY, JSON.stringify({ frost: f, shine: s, tint: validTint }));
+    } catch {}
+  }
+}
+
+export function restoreGlassSettings() {
+  try {
+    const raw = localStorage.getItem(GLASS_STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') {
+        applyGlassSettings({ ...saved, persist: false });
+        return;
+      }
+    }
+  } catch {}
+  applyGlassSettings({ persist: false });
 }
 
 export function saveSettings(partial) {
   state.settings = { ...state.settings, ...partial };
   localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(state.settings));
-  applyGlassSettings();
+  if ('glassFrost' in partial || 'glassShine' in partial || 'glassTint' in partial) {
+    applyGlassSettings({
+      frost: state.settings.glassFrost,
+      shine: state.settings.glassShine,
+      tint: state.settings.glassTint,
+      persist: true
+    });
+  }
   emit('settings');
 }
 

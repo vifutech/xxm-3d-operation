@@ -48,28 +48,67 @@ textarea {
   background: rgba(0, 229, 255, 0.48);
 }
 
-/* Reusable Crystal Glass (3-variable optical system) */
+/* Reusable Liquid Glass (3-variable optical system + masked gradient rim + micro noise) */
+:where(.glass-panel, .glass-strong) {
+  position: relative;
+}
+
 .glass-panel {
-  background-color: var(--glass-bg);
+  background-color: rgba(var(--glass-tint-rgb), var(--glass-alpha));
   background-image: var(--glass-sheen-grad);
   backdrop-filter: blur(var(--glass-blur-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   -webkit-backdrop-filter: blur(var(--glass-blur-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  border: 1px solid var(--glass-border);
-  border-top-color: var(--glass-border-hi);
-  border-left-color: var(--glass-border-hi);
-  box-shadow: var(--glass-shadow);
+  border: none;
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 0 20px rgba(255, 255, 255, var(--glass-inner-glow));
   text-shadow: var(--glass-text-shadow);
 }
 
 .glass-strong {
-  background-color: var(--glass-bg-strong);
+  background-color: rgba(var(--glass-tint-strong-rgb), var(--glass-alpha-strong));
   background-image: var(--glass-sheen-grad);
-  backdrop-filter: blur(var(--glass-blur-strong-px)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur-strong-px)) saturate(var(--glass-sat));
-  border: 1px solid var(--glass-border);
-  border-top-color: var(--glass-border-hi);
-  border-left-color: var(--glass-border-hi);
-  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(var(--glass-blur-strong-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong-px)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  border: none;
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 0 16px rgba(255, 255, 255, calc(var(--glass-inner-glow) * 0.75));
+}
+
+/* Smooth optical gradient rim around rounded corners */
+.glass-panel::before,
+.glass-strong::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-rim-hi)) 0%,
+    rgba(255, 255, 255, 0.12) 38%,
+    rgba(255, 255, 255, 0.04) 62%,
+    rgba(255, 255, 255, calc(var(--glass-rim-hi) * 0.55)) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Ultra-fine GPU-light glass noise texture */
+.glass-panel::after,
+.glass-noise::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  pointer-events: none;
 }
 
 /* VICEM Official Logo Slot (NO drawn SVG logo) */
