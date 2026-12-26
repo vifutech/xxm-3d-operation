@@ -41,6 +41,7 @@ const GEMINI_FREE_MODELS = [
   { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Mới nhất' }
 ];
 const GEMINI_MODELS_CACHE_KEY = 'vicem_gemini_live_models_v2';
+const GEMINI_DEAD_MODELS_KEY = 'vicem_gemini_dead_models_v1';
 const GEMINI_FALLBACK_MODELS = GEMINI_FREE_MODELS;
 
 const VALID_STATUSES = ['todo', 'in_progress', 'done'];
@@ -535,7 +536,7 @@ function handleBootstrap_(user) {
 
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty('GEMINI_API_KEY');
-  const geminiModels = GEMINI_FREE_MODELS.slice();
+  const geminiModels = getActiveGeminiModels_(apiKey, false);
   return {
     ok: true,
     user: user,
@@ -1057,8 +1058,71 @@ function fetchLiveGeminiModels_(apiKey, forceRefresh) {
   return GEMINI_FALLBACK_MODELS.slice();
 }
 
-function handleListGeminiModels_() {
-  return { ok: true, models: GEMINI_FREE_MODELS.slice() };
+function getDeadGeminiModelMap_() {
+  try {
+    const raw = CacheService.getScriptCache().get(GEMINI_DEAD_MODELS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (_) {}
+  return {};
+}
+
+function markDeadGeminiModel_(modelId) {
+  const id = String(modelId || '').trim().replace(/^models\//, '');
+  if (!id) return;
+  try {
+    const map = getDeadGeminiModelMap_();
+    map[id] = Date.now();
+    CacheService.getScriptCache().put(GEMINI_DEAD_MODELS_KEY, JSON.stringify(map), 21600);
+  } catch (_) {}
+}
+
+function isPermanentGeminiModelError_(status, rawMsg) {
+  const low = String(rawMsg || '').toLowerCase();
+  if (status === 404) return true;
+  if (low.indexOf('no longer available') >= 0 || low.indexOf('deprecated') >= 0 || low.indexOf('not found') >= 0) {
+    return true;
+  }
+  if (status === 429 && (low.indexOf('limit: 0') >= 0 || low.indexOf('limit:0') >= 0 || low.indexOf('free_tier') >= 0 && low.indexOf('exceeded') >= 0 && low.indexOf('quota') >= 0 && low.indexOf('0 ') >= 0)) {
+    return true;
+  }
+  return false;
+}
+
+function getActiveGeminiModels_(apiKey, forceRefresh) {
+  const deadMap = getDeadGeminiModelMap_();
+  const seen = {};
+  const merged = [];
+
+  const pushModel = function (m) {
+    if (!m || !m.id) return;
+    const id = String(m.id).trim().replace(/^models\//, '');
+    if (!id || seen[id] || deadMap[id]) return;
+    seen[id] = true;
+    merged.push({ id: id, label: m.label || formatGeminiModelLabel_(id, '') });
+  };
+
+  // Ưu tiên các model Free ổn định đã kiểm chứng trước
+  GEMINI_FREE_MODELS.forEach(pushModel);
+
+  // Tự động bổ sung / thay thế từ danh sách model live của Google AI API
+  if (apiKey) {
+    const live = fetchLiveGeminiModels_(apiKey, forceRefresh);
+    live.forEach(pushModel);
+  }
+
+  if (merged.length === 0) {
+    return GEMINI_FREE_MODELS.slice();
+  }
+  return merged.slice(0, 12);
+}
+
+function handleListGeminiModels_(payload) {
+  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  const force = Boolean(payload && payload.forceRefresh);
+  return { ok: true, models: getActiveGeminiModels_(apiKey, force) };
 }
 
 function translateGeminiErrorVi_(status, rawMsg) {
@@ -1171,9 +1235,11 @@ function handleGeminiAssist_(payload, user) {
     };
   }
 
-  const allowedIds = GEMINI_FREE_MODELS.map(function (m) { return m.id; });
+  const activeModels = getActiveGeminiModels_(apiKey, false);
+  const activeIds = activeModels.map(function (m) { return m.id; });
+  const deadMap = getDeadGeminiModelMap_();
   const reqModel = String(payload.model || '').trim().replace(/^models\//, '');
-  let model = allowedIds.indexOf(reqModel) >= 0 ? reqModel : 'gemini-3.5-flash-lite';
+  let model = (reqModel && !deadMap[reqModel]) ? reqModel : (activeIds[0] || 'gemini-3.5-flash-lite');
 
   const taskType = String(payload.taskType || 'qa').trim();
   const prompt = String(payload.prompt || '').trim();
@@ -1253,8 +1319,10 @@ function handleGeminiAssist_(payload, user) {
     }
   };
 
-  // Thử model người dùng chọn trước; nếu lỗi mạng/404/429/503/500 hoặc trả rỗng thì tự xoay vòng qua các model Free OK còn lại
-  const tryOrder = [model].concat(allowedIds.filter(function (id) { return id !== model; }));
+  // Thử model người dùng chọn trước; nếu ngừng hỗ trợ/404/quota=0 thì đánh dấu chết, quét danh sách live mới & tự thay thế
+  const tryOrder = [model].concat(activeIds.filter(function (id) { return id !== model; }));
+  const triedSet = {};
+  let refreshedLive = false;
   let resp = null;
   let answer = '';
   let lastStatus = 0;
@@ -1262,8 +1330,10 @@ function handleGeminiAssist_(payload, user) {
   let lastEmpty = false;
   let usedModel = model;
 
-  for (let i = 0; i < tryOrder.length; i++) {
+  for (let i = 0; i < tryOrder.length && i < 10; i++) {
     usedModel = tryOrder[i];
+    if (!usedModel || triedSet[usedModel]) continue;
+    triedSet[usedModel] = true;
     try {
       resp = callGeminiGenerate_(apiKey, usedModel, requestBody);
     } catch (fetchErr) {
@@ -1286,6 +1356,19 @@ function handleGeminiAssist_(payload, user) {
     if (lastStatus === 401 || lastStatus === 403) {
       break;
     }
+    if (isPermanentGeminiModelError_(lastStatus, rawErr)) {
+      markDeadGeminiModel_(usedModel);
+      if (!refreshedLive) {
+        refreshedLive = true;
+        const freshLive = fetchLiveGeminiModels_(apiKey, true);
+        freshLive.forEach(function (fm) {
+          if (fm && fm.id && !triedSet[fm.id] && tryOrder.indexOf(fm.id) < 0) {
+            tryOrder.push(fm.id);
+          }
+        });
+      }
+      continue;
+    }
     if (lastStatus === 400 && errLow.indexOf('model') < 0 && errLow.indexOf('not supported') < 0) {
       break;
     }
@@ -1306,10 +1389,12 @@ function handleGeminiAssist_(payload, user) {
     };
   }
 
+  const updatedModels = getActiveGeminiModels_(apiKey, false);
   return {
     ok: true,
     answer: answer,
     model: usedModel,
+    availableModels: updatedModels,
     usage: (resp && resp.data && resp.data.usageMetadata) || null
   };
 }

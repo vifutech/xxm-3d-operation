@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261225a" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261225a" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261226a" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261226a" />
 
   <script type="importmap">
     {
@@ -193,29 +193,9 @@
             <div id="auth-error" class="auth-error hidden"></div>
 
             <button id="login-submit-btn" type="submit" class="btn btn-primary login-submit-btn">
-              <span class="login-btn-label">
+              <span id="login-btn-label" class="login-btn-label">
                 <i data-lucide="key-round"></i>
                 <span>Đăng nhập hệ thống</span>
-              </span>
-              <span class="btn-car-stage" aria-hidden="true">
-                <span class="btn-car-road"></span>
-                <span class="btn-car-runner">
-                  <span class="btn-nitro-trail"></span>
-                  <svg class="btn-car-svg" viewBox="10 18 264 86" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M12 42L26 32H44L34 50H14L12 42Z" fill="#ef4444" stroke="#fecaca" stroke-width="2.5"/>
-                    <rect x="24" y="47" width="8" height="12" fill="#0f172a"/>
-                    <rect x="16" y="59" width="14" height="7" rx="2.5" fill="#fb7185"/>
-                    <path d="M18 78L23 56L58 46L96 27C118 19 156 19 182 30L214 48L252 55C264 58 270 66 270 76V83H18V78Z" fill="#f8fafc" stroke="#0f172a" stroke-width="3.5"/>
-                    <path d="M30 62L245 62" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
-                    <path d="M101 47L121 30C138 24 160 25 178 33L196 47H101Z" fill="#0ea5e9" stroke="#0f172a" stroke-width="2.5"/>
-                    <path d="M244 58L266 61L260 69L240 65Z" fill="#fef08a"/>
-                    <polygon points="264,58 274,52 274,73 262,68" fill="rgba(254,240,138,0.55)"/>
-                    <circle cx="72" cy="82" r="20" fill="#090d16" stroke="#38bdf8" stroke-width="4.5"/>
-                    <circle cx="72" cy="82" r="7" fill="#ef4444"/>
-                    <circle cx="216" cy="82" r="20" fill="#090d16" stroke="#ef4444" stroke-width="4.5"/>
-                    <circle cx="216" cy="82" r="7" fill="#38bdf8"/>
-                  </svg>
-                </span>
               </span>
             </button>
           </form>
@@ -534,7 +514,7 @@
         <img src="./assets/elon-musk-ai.png" alt="Elon Musk" class="assistant-avatar-lg" />
         <div class="assistant-brand-meta">
           <h2><span>Elon Musk</span></h2>
-          <p class="drawer-sub">Trợ lý Gemini</p>
+          <p class="drawer-sub">Trợ lý viên</p>
         </div>
       </div>
       <select id="assistant-model-select" class="select assistant-model-select" title="Chọn mô hình Gemini">
@@ -1028,6 +1008,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261225a"></script>
+  <script type="module" src="./js/main.js?v=20261226a"></script>
 </body>
 </html>

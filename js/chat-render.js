@@ -5,7 +5,7 @@
  *   ```file:ten_file.ext (tải .xlsx/.csv/.doc/.txt/.md/.json/.html), bảng Markdown (tải Excel).
  */
 
-import { escapeHtml } from './config.js?v=20261225a';
+import { escapeHtml } from './config.js?v=20261226a';
 
 const CHART_PALETTE = [
   '#38bdf8', '#22c55e', '#f59e0b', '#a855f7',
@@ -570,7 +570,7 @@ function downloadSvgPng(svgMarkup, notify) {
   img.src = url;
 }
 
-export function hydrateChatArtifacts(logEl, messages, notify) {
+export function hydrateChatArtifacts(logEl, messages, notify, getDocTitle = null) {
   destroyChatCharts();
   if (!logEl) return;
 
@@ -703,7 +703,9 @@ export function hydrateChatArtifacts(logEl, messages, notify) {
     btn.addEventListener('click', () => {
       const m = messages[Number(btn.getAttribute('data-msg-idx'))];
       if (!m) return;
-      exportWordDoc(m.text || '', 'tra-loi-gemini.doc', notify);
+      const rawTitle = typeof getDocTitle === 'function' ? String(getDocTitle() || '').trim() : '';
+      const baseName = sanitizeFileName(rawTitle.replace(/\.docx?$/i, ''), 'tra-loi-elon-musk');
+      exportWordDoc(m.text || '', `${baseName}.doc`, notify);
     });
   });
 }

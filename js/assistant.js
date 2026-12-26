@@ -10,8 +10,8 @@ import {
   apiConfirmShift3Draft,
   apiDeleteChatSession,
   apiSaveChatSession
-} from './api.js?v=20261225a';
-import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261225a';
+} from './api.js?v=20261226a';
+import { hydrateChatArtifacts, renderChatMarkdown } from './chat-render.js?v=20261226a';
 import {
   GEMINI_MODELS,
   escapeHtml,
@@ -25,8 +25,8 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261225a';
-import { buildPlanMateContext } from './plan-mate.js?v=20261225a';
+} from './config.js?v=20261226a';
+import { buildPlanMateContext } from './plan-mate.js?v=20261226a';
 import { getNodeById, saveChatSessions, saveGeminiModel, state, subscribe } from './state.js';
 
 const ragState = {
@@ -100,9 +100,24 @@ function syncActiveSessionToStore() {
   return sessionObj;
 }
 
+function getActiveChatTitle() {
+  if (ragState.activeSessionId && Array.isArray(state.chatSessions)) {
+    const cur = state.chatSessions.find((s) => s.id === ragState.activeSessionId);
+    if (cur && cur.title) return cur.title;
+  }
+  const firstUser = ragState.messages.find((m) => m && m.role === 'user' && m.text);
+  if (firstUser) return String(firstUser.text).slice(0, 48);
+  return 'Hội thoại mới';
+}
+
+function closeMobileHistorySidebar() {
+  document.getElementById('chat-history-sidebar')?.classList.remove('is-mobile-open');
+}
+
 function startNewConversation() {
   ragState.activeSessionId = createSessionId();
   ragState.messages = [];
+  closeMobileHistorySidebar();
   renderHistoryList();
   renderChatLog();
   document.getElementById('chat-input')?.focus();
@@ -121,6 +136,7 @@ function loadConversation(sessionId) {
       if (sel) sel.value = s.model;
     }
   }
+  closeMobileHistorySidebar();
   renderHistoryList();
   renderChatLog();
 }
@@ -482,7 +498,7 @@ function renderChatLog() {
     return `<div class="chat-msg is-ai${showActions ? '' : ' is-error-msg'}"><div class="chat-msg-head"><span class="chat-msg-meta">${escapeHtml(m.meta || 'Gemini')}</span></div>${contentHtml}${actionsHtml}</div>`;
   }).join('');
 
-  hydrateChatArtifacts(logEl, ragState.messages, ragState.notify);
+  hydrateChatArtifacts(logEl, ragState.messages, ragState.notify, getActiveChatTitle);
   refreshIcons();
   logEl.scrollTop = logEl.scrollHeight;
 }
@@ -530,6 +546,12 @@ async function sendPrompt(prompt, taskType, notify) {
 
     const answer = res.answer || 'Chưa nhận được nội dung phản hồi từ Gemini.';
     if (taskType === 'shift3_mail') ragState.lastDraftText = answer;
+
+    if (Array.isArray(res.availableModels) && res.availableModels.length > 0) {
+      if (!state.meta) state.meta = {};
+      state.meta.geminiModels = res.availableModels;
+      syncGeminiModelsUi(res.availableModels);
+    }
 
     if (res.model && res.model !== chosenModel) {
       saveGeminiModel(res.model);
@@ -735,7 +757,11 @@ export function initAssistantBindings({ notify, closeModal }) {
   }
 
   document.getElementById('chat-history-toggle-btn')?.addEventListener('click', () => {
-    sidebarEl?.classList.toggle('is-collapsed');
+    if (window.innerWidth <= 720) {
+      sidebarEl?.classList.toggle('is-mobile-open');
+    } else {
+      sidebarEl?.classList.toggle('is-collapsed');
+    }
   });
 
   document.getElementById('chat-new-btn')?.addEventListener('click', () => {

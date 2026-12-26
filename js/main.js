@@ -13,14 +13,14 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261225a';
+} from './api.js?v=20261226a';
 import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261225a';
+} from './assistant.js?v=20261226a';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -34,16 +34,16 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261225a';
+} from './config.js?v=20261226a';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261225a';
-import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261225a';
-import { VicemScene3D } from './scene3d.js?v=20261225a';
+} from './kanban.js?v=20261226a';
+import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226a';
+import { VicemScene3D } from './scene3d.js?v=20261226a';
 import {
   clearSession,
   emit,
@@ -1172,7 +1172,6 @@ function returnToAuthGate() {
   const pEl = document.getElementById('login-password');
   if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
   if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
-  document.getElementById('login-submit-btn')?.classList.remove('is-racing');
   showAuthError('');
   refreshIcons();
 }
@@ -1590,27 +1589,21 @@ function bindGlobalUi() {
     }
 
     const btn = document.getElementById('login-submit-btn');
+    const labelTextEl = document.querySelector('#login-btn-label span');
+    const origLabel = labelTextEl ? labelTextEl.textContent : 'Đăng nhập hệ thống';
     btn.disabled = true;
-    btn.classList.remove('is-racing');
-    void btn.offsetWidth; // reset animation cleanly
-    btn.classList.add('is-racing');
+    if (labelTextEl) labelTextEl.textContent = 'Đang đăng nhập...';
     try {
       saveApiUrl(apiUrl);
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const carWaitMs = reducedMotion ? 300 : 2000;
-      const [res] = await Promise.all([
-        apiLogin(username, password),
-        new Promise((r) => setTimeout(r, carWaitMs))
-      ]);
+      const res = await apiLogin(username, password);
       state.demoMode = false;
       saveSession(res.token, res.user);
       await enterAppAndLoadData();
-      notify(`Xin chào ${res.user.displayName || res.user.username}!`);
+      notify('Em là Elon Musk. Gọi em khi cần nhé');
     } catch (err) {
-      btn.classList.remove('is-racing');
       showAuthError(formatErrorVi(err));
     } finally {
-      btn.classList.remove('is-racing');
+      if (labelTextEl) labelTextEl.textContent = origLabel;
       btn.disabled = false;
     }
   });
