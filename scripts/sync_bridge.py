@@ -1980,12 +1980,20 @@ while (-not $tbl.EndOfTable -and $cnt -lt 60) {{
 $res | ConvertTo-Json -Compress -Depth 3
 """
         try:
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            startupinfo = None
+            if os.name == "nt":
+                startupinfo = subprocess.STARTUPINFO()
+                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startupinfo.wShowWindow = 0
             proc = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps],
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 timeout=60,
+                creationflags=creationflags,
+                startupinfo=startupinfo,
             )
             raw = (proc.stdout or "").strip()
             if not raw:

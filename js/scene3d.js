@@ -1875,9 +1875,13 @@ export class VicemScene3D {
 
   _applyCameraFrustum(w, h) {
     if (!w || !h) return;
-    // Căn chính giữa cả ngang (mép ngoài sidebar trái -> mép trái bảng Quản lý tồn phải) và dọc (tránh panel đáy mobile)
+    // Căn chính giữa ngang (giữa sidebar trái và bảng Quản lý tồn phải)
+    // và nâng mô hình 3D lên cao (offsetY dương đẩy vật thể LÊN trong setViewOffset của Three.js)
     const offsetX = (this.rightInset - this.leftInset) * 0.5;
-    const offsetY = (this.bottomInset - this.topInset + 24) * 0.5;
+    const desktopLift = this.bottomInset === 0 ? Math.min(82, Math.max(52, h * 0.088)) : 0;
+    const offsetY = this.bottomInset > 0
+      ? (this.bottomInset - this.topInset) * 0.5
+      : desktopLift;
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
     this.camera.updateProjectionMatrix();
   }

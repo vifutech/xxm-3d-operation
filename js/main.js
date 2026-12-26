@@ -44,7 +44,7 @@ import {
   renderKanbanFilters
 } from './kanban.js?v=20261226c';
 import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226c';
-import { VicemScene3D } from './scene3d.js?v=20261226c';
+import { VicemScene3D } from './scene3d.js?v=20261226d';
 import {
   applyGlassSettings,
   clearSession,
@@ -1188,10 +1188,6 @@ function returnToAuthGate() {
   if (clockTimer) clearInterval(clockTimer);
   document.getElementById('app-shell')?.classList.add('hidden');
   document.getElementById('auth-gate')?.classList.remove('hidden');
-  const uEl = document.getElementById('login-username');
-  const pEl = document.getElementById('login-password');
-  if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
-  if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
   showAuthError('');
   refreshIcons();
 }
@@ -1597,20 +1593,9 @@ function bindGlobalUi() {
     }
   });
 
-  // Auth Gate Form (chặn trình duyệt tự điền & chạy xe 1 lần trong nút đăng nhập)
+  // Auth Gate Form (cho phép trình quản lý mật khẩu của trình duyệt lưu & tự điền an toàn)
   const apiUrlInput = document.getElementById('login-api-url');
   if (apiUrlInput) apiUrlInput.value = state.apiUrl;
-
-  ['login-username', 'login-password'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const unlock = () => {
-      if (el.hasAttribute('readonly')) el.removeAttribute('readonly');
-    };
-    el.addEventListener('pointerdown', unlock);
-    el.addEventListener('focus', unlock);
-    el.addEventListener('keydown', unlock);
-  });
 
   document.getElementById('login-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1681,10 +1666,6 @@ function registerStoreListeners() {
 async function bootstrapApp() {
   document.documentElement.setAttribute('data-theme', state.theme);
   applyGlassSettings();
-  const uEl = document.getElementById('login-username');
-  const pEl = document.getElementById('login-password');
-  if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
-  if (pEl) { pEl.value = ''; pEl.setAttribute('readonly', 'readonly'); }
   initVicemLogos();
   initGlassSpotlight();
   initDraggableElonWidget();
