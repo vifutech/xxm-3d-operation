@@ -18,9 +18,10 @@ import {
   initAssistantBindings,
   initVoiceAssistant,
   openAssistantDrawer,
+  showElonGreeting,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261226a';
+} from './assistant.js?v=20261226b';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -43,7 +44,7 @@ import {
   renderKanbanFilters
 } from './kanban.js?v=20261226a';
 import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226a';
-import { VicemScene3D } from './scene3d.js?v=20261226a';
+import { VicemScene3D } from './scene3d.js?v=20261226b';
 import {
   clearSession,
   emit,
@@ -1110,7 +1111,11 @@ async function enterAppAndLoadData() {
   syncMobilePanelsMenu();
 
   initSceneIfNeeded();
-  requestAnimationFrame(syncSceneSidebarOffset);
+  requestAnimationFrame(() => {
+    scene3d?._handleResize();
+    syncSceneSidebarOffset();
+  });
+  setTimeout(() => scene3d?._handleResize(), 180);
   refreshIcons();
 
   // Chạy SONG SONG ngay lập tức với apiBootstrap() để bảng Quản lý tồn hiển thị tức thì (< 1s)
@@ -1599,7 +1604,7 @@ function bindGlobalUi() {
       state.demoMode = false;
       saveSession(res.token, res.user);
       await enterAppAndLoadData();
-      notify('Em là Elon Musk. Gọi em khi cần nhé');
+      showElonGreeting('Em là Elon Musk. Gọi em khi cần nhé');
     } catch (err) {
       showAuthError(formatErrorVi(err));
     } finally {

@@ -943,6 +943,7 @@ export class VicemScene3D {
 
     this.scene.fog.color.setHex(isLight ? 0xdcefff : 0x060a22);
     this.scene.fog.density = isLight ? 0.005 : 0.0085;
+    this.scene.background = new THREE.Color(isLight ? 0xc6e4ff : 0x040914);
 
     this.hemiLight.color.setHex(isLight ? 0xffffff : 0xc7d2fe);
     this.hemiLight.groundColor.setHex(isLight ? 0x9ec5e6 : 0x090f28);
@@ -1709,6 +1710,14 @@ export class VicemScene3D {
 
     this._onResize = () => this._handleResize();
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onResize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this._onResize);
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver(() => this._handleResize());
+      this._resizeObserver.observe(this.container);
+    }
 
     this._onVisibilityChange = () => {
       if (!document.hidden && !this.disposed && !this.rafId) {
@@ -1874,12 +1883,15 @@ export class VicemScene3D {
   }
 
   _handleResize() {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const rect = this.container.getBoundingClientRect ? this.container.getBoundingClientRect() : null;
+    const w = Math.max(1, Math.round((rect && rect.width) || this.container.clientWidth || window.innerWidth));
+    const h = Math.max(1, Math.round((rect && rect.height) || this.container.clientHeight || window.innerHeight));
+    if (w < 2 || h < 2) return;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.camera.aspect = w / h;
     this._applyCameraFrustum(w, h);
     this._fitToViewport(false);
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
   }
 
   _projectLabels() {
@@ -2027,6 +2039,14 @@ export class VicemScene3D {
     this.rafId = 0;
     this._clearCarouselNodes();
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('orientationchange', this._onResize);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this._onResize);
+    }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
     window.removeEventListener('pointercancel', this._onPointerUp);

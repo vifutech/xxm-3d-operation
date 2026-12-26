@@ -844,6 +844,25 @@ export function initAssistantBindings({ notify, closeModal }) {
  * ============================================================================ */
 let recognition = null;
 let isListening = false;
+let greetingTimer = null;
+
+export function showElonGreeting(message = 'Em là Elon Musk. Gọi em khi cần nhé', durationMs = 6500) {
+  const bubble = document.getElementById('elon-voice-bubble');
+  const textEl = document.getElementById('elon-voice-text');
+  if (!bubble || !textEl) return;
+  if (greetingTimer) clearTimeout(greetingTimer);
+  textEl.textContent = message;
+  bubble.classList.add('is-greeting');
+  bubble.classList.remove('hidden');
+
+  const dismiss = () => {
+    if (greetingTimer) { clearTimeout(greetingTimer); greetingTimer = null; }
+    bubble.classList.remove('is-greeting');
+    if (!isListening) bubble.classList.add('hidden');
+  };
+  bubble.onclick = dismiss;
+  greetingTimer = setTimeout(dismiss, durationMs);
+}
 
 export function initVoiceAssistant({ notify, onVoiceCommand }) {
   const widget = document.getElementById('elon-floating-widget');
@@ -856,6 +875,14 @@ export function initVoiceAssistant({ notify, onVoiceCommand }) {
 
   const setListeningUi = (active, previewText = '') => {
     isListening = active;
+    if (active && greetingTimer) {
+      clearTimeout(greetingTimer);
+      greetingTimer = null;
+    }
+    if (active && bubble) {
+      bubble.classList.remove('is-greeting');
+      bubble.onclick = null;
+    }
     widget?.classList.toggle('is-listening', active);
     chatMicBtn?.classList.toggle('is-listening', active);
     if (bubble) bubble.classList.toggle('hidden', !active && !previewText);
