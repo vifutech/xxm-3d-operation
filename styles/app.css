@@ -2549,7 +2549,8 @@ textarea {
 .inv-cem-card.is-c150 { border-top-color: #8b5cf6; }
 
 [data-theme='light'] .inv-cem-card {
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.34);
+  background-image: var(--glass-sheen-grad);
 }
 
 .inv-cem-name {
@@ -2685,12 +2686,12 @@ textarea {
   background: rgba(59, 130, 246, 0.18);
 }
 
-[data-theme='light'] .inv-queue-card.is-green { background: #ecfdf5; border-color: #86efac; }
-[data-theme='light'] .inv-queue-card.is-green .inv-q-icon { color: #15803d; background: #bbf7d0; }
-[data-theme='light'] .inv-queue-card.is-amber { background: #fffbeb; border-color: #fcd34d; }
-[data-theme='light'] .inv-queue-card.is-amber .inv-q-icon { color: #b45309; background: #fde68a; }
-[data-theme='light'] .inv-queue-card.is-blue { background: #eff6ff; border-color: #93c5fd; }
-[data-theme='light'] .inv-queue-card.is-blue .inv-q-icon { color: #1d4ed8; background: #bfdbfe; }
+[data-theme='light'] .inv-queue-card.is-green { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); }
+[data-theme='light'] .inv-queue-card.is-green .inv-q-icon { color: #15803d; background: rgba(16, 185, 129, 0.24); }
+[data-theme='light'] .inv-queue-card.is-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.48); }
+[data-theme='light'] .inv-queue-card.is-amber .inv-q-icon { color: #b45309; background: rgba(245, 158, 11, 0.26); }
+[data-theme='light'] .inv-queue-card.is-blue { background: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.45); }
+[data-theme='light'] .inv-queue-card.is-blue .inv-q-icon { color: #1d4ed8; background: rgba(59, 130, 246, 0.24); }
 
 .tele-q-info {
   display: flex;
@@ -4815,14 +4816,14 @@ h4.chat-md-h { font-size: 0.87rem; }
 .chat-code-card {
   border: 1px solid var(--glass-border);
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.24);
   overflow: hidden;
 }
 
 [data-theme='light'] .chat-artifact-card,
 [data-theme='light'] .chat-table-card,
 [data-theme='light'] .chat-code-card {
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.44);
 }
 
 .chat-artifact-head,
