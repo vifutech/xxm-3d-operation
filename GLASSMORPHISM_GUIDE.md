@@ -26,12 +26,12 @@ Tài liệu tổng hợp toàn bộ công thức **Liquid Glass / Crystal Glassm
   --glass-bright: calc(1.0 + var(--glass-shine) * 0.08);
   --glass-alpha: calc(0.06 + var(--glass-frost) * 0.48);
   --glass-alpha-strong: calc(0.46 + var(--glass-frost) * 0.42);
-  --glass-sheen-top: calc(0.06 + var(--glass-shine) * 0.26);
-  --glass-sheen-mid: calc(0.01 + var(--glass-shine) * 0.03);
-  --glass-sheen-bot: calc(0.03 + var(--glass-shine) * 0.11);
-  --glass-rim-hi: calc(0.20 + var(--glass-shine) * 0.56);
-  --glass-rim-lo: calc(0.08 + var(--glass-shine) * 0.22);
-  --glass-inner-glow: calc(0.06 + var(--glass-shine) * 0.14);
+  --glass-sheen-top: calc(0.04 + var(--glass-shine) * 0.19);
+  --glass-sheen-mid: calc(0.01 + var(--glass-shine) * 0.025);
+  --glass-sheen-bot: calc(0.025 + var(--glass-shine) * 0.09);
+  --glass-rim-hi: calc(0.18 + var(--glass-shine) * 0.52);
+  --glass-rim-lo: calc(0.06 + var(--glass-shine) * 0.18);
+  --glass-inner-glow: calc(0.03 + var(--glass-shine) * 0.09);
 }
 
 /* Chế độ Tối (Dark) */
@@ -253,3 +253,5 @@ export function restoreGlassSettings() {
 2. Luôn giữ `pointer-events: none` trên `::before` và `::after` để không chắn thao tác click, cuộn hoặc kéo thả.
 3. Tính trực tiếp `rgba(var(--glass-tint-rgb), var(--glass-alpha))` trong `.glass-panel` / `.glass-strong` để có thể gắn `data-glass-tint` cục bộ lên riêng 1 thẻ con.
 4. Nếu một thẻ `.glass-strong` đã dùng `::after` (như mũi tên bong bóng lời thoại), **không** gắn thêm `.glass-noise` vào thẻ đó.
+5. Nếu nền 2 bên rìa màn hình tối phẳng, thêm **quầng sáng loang cực dịu** phía sau kính (`.app-shell::before`, `z-index: 2; pointer-events: none;`) để nửa dưới sidebar vẫn giữ độ trong suốt xuyên sáng.
+6. Giữ `--glass-sheen-top` và `--glass-inner-glow` ở mức dịu (tránh chói trắng bệt góc trên-trái) và nâng độ tương phản chữ phụ (`--text-muted`: `#a4bed9` dark / `#2d4a68` light).
