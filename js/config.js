@@ -131,7 +131,10 @@ export const DEFAULT_SETTINGS = {
   autoRotate: false,
   rotateSpeed: 0.3,
   cameraPitch: 22,
-  particleDensity: 'medium'
+  particleDensity: 'medium',
+  glassFrost: 0.24,
+  glassShine: 0.80,
+  glassTint: 'auto'
 };
 
 export const DEFAULT_SHIFTS = [

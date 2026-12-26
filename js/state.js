@@ -2,7 +2,7 @@
  * VICEM 3D Operational Hub — Central Reactive Store
  */
 
-import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_TELEMETRY, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js?v=20261226a';
+import { DEFAULT_AI_SKILLS, DEFAULT_SETTINGS, DEFAULT_SHIFTS, DEFAULT_TELEMETRY, DEFAULT_Z_FILES, STORAGE_KEYS, isTaskOverdue } from './config.js?v=20261226c';
 
 function readJsonStorage(key, fallback) {
   try {
@@ -71,9 +71,21 @@ export function saveTheme(theme) {
   emit('theme');
 }
 
+export function applyGlassSettings() {
+  const root = document.documentElement;
+  const frost = Math.max(0, Math.min(1, Number(state.settings.glassFrost ?? DEFAULT_SETTINGS.glassFrost)));
+  const shine = Math.max(0, Math.min(1, Number(state.settings.glassShine ?? DEFAULT_SETTINGS.glassShine)));
+  const allowedTints = ['auto', 'crystal', 'ice', 'smoke', 'navy'];
+  const tint = allowedTints.includes(state.settings.glassTint) ? state.settings.glassTint : 'auto';
+  root.style.setProperty('--glass-frost', frost.toFixed(2));
+  root.style.setProperty('--glass-shine', shine.toFixed(2));
+  root.setAttribute('data-glass-tint', tint);
+}
+
 export function saveSettings(partial) {
   state.settings = { ...state.settings, ...partial };
   localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(state.settings));
+  applyGlassSettings();
   emit('settings');
 }
 

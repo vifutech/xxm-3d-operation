@@ -8,7 +8,7 @@
  * - Lưu nháp cục bộ trên localStorage của từng máy (vicem_hub_plan_mate_v3).
  */
 
-import { escapeHtml, refreshIcons } from './config.js?v=20261226a';
+import { escapeHtml, refreshIcons } from './config.js?v=20261226c';
 
 const STORAGE_KEY = 'vicem_hub_plan_mate_v3';
 

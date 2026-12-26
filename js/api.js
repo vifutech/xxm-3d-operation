@@ -6,7 +6,7 @@
  * và `redirect: 'follow'` để tránh lỗi preflight OPTIONS trên GitHub Pages.
  */
 
-import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261226a';
+import { LOCAL_BRIDGE_URL, formatErrorVi, getTodayIso } from './config.js?v=20261226c';
 import { state } from './state.js';
 
 let refreshingTunnelPromise = null;

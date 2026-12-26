@@ -1,6 +1,23 @@
-/* VICEM 3D Operational Hub — Design Tokens (Dark / Light) */
+/* XXM 3D OPERATION — Design Tokens (Dark / Light + 3-Variable Crystal Glassmorphism) */
 :root {
   --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* 3 Core Glass Controls (adjusted live from Cài đặt -> Chất liệu kính) */
+  --glass-frost: 0.24; /* 0 = trong vắt pha lê, 1 = kính mờ dày dễ đọc */
+  --glass-shine: 0.80; /* 0 = phẳng, 1 = bóng & mép vát 3D sắc */
+
+  /* Derived Optical Metrics */
+  --glass-blur-px: calc(5px + var(--glass-frost) * 18px);
+  --glass-blur-strong-px: calc(12px + var(--glass-frost) * 14px);
+  --glass-sat: calc(115% + var(--glass-shine) * 90%);
+  --glass-bright: calc(1.0 + var(--glass-shine) * 0.08);
+  --glass-alpha: calc(0.06 + var(--glass-frost) * 0.48);
+  --glass-alpha-strong: calc(0.46 + var(--glass-frost) * 0.42);
+  --glass-sheen-top: calc(0.06 + var(--glass-shine) * 0.26);
+  --glass-sheen-mid: calc(0.01 + var(--glass-shine) * 0.03);
+  --glass-sheen-bot: calc(0.03 + var(--glass-shine) * 0.11);
+  --glass-rim-hi: calc(0.20 + var(--glass-shine) * 0.56);
+  --glass-rim-lo: calc(0.08 + var(--glass-shine) * 0.22);
 
   /* Neon & Semantic Accents */
   --accent-cyan: #00e5ff;
@@ -11,7 +28,7 @@
   --accent-emerald: #10b981;
 
   /* Layout & Glass Metrics */
-  --glass-blur: 18px;
+  --glass-blur: var(--glass-blur-px);
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
@@ -22,56 +39,122 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Dark Theme (Default — Cyber-Industrial Night + Moon/Stars) */
+/* Dark Theme (Default — Cyber-Industrial Galaxy Night + Moon/Stars) */
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
   --bg-canvas: #040914;
-  --bg-gradient: radial-gradient(circle at 50% 25%, #0c1f3a 0%, #060e1f 52%, #02050b 100%);
-  --glass-bg: rgba(8, 19, 36, 0.62);
-  --glass-bg-strong: rgba(7, 16, 31, 0.84);
-  --glass-bg-hover: rgba(14, 34, 62, 0.72);
-  --glass-border: rgba(125, 211, 252, 0.24);
-  --glass-border-strong: rgba(0, 229, 255, 0.48);
-  --glass-shadow: 0 18px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --glass-glow: 0 0 24px rgba(0, 229, 255, 0.16);
+  --bg-gradient: radial-gradient(circle at 50% 25%, #0e2547 0%, #061024 54%, #02050c 100%);
+  --glass-tint-rgb: 10, 26, 52;
+  --glass-tint-strong-rgb: 6, 16, 32;
+  --glass-bg: rgba(var(--glass-tint-rgb), var(--glass-alpha));
+  --glass-bg-strong: rgba(var(--glass-tint-strong-rgb), var(--glass-alpha-strong));
+  --glass-bg-hover: rgba(var(--glass-tint-rgb), calc(var(--glass-alpha) + 0.14));
+  --glass-sheen-grad: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-sheen-top)) 0%,
+    rgba(255, 255, 255, var(--glass-sheen-mid)) 46%,
+    rgba(125, 211, 252, var(--glass-sheen-bot)) 100%
+  );
+  --glass-border: rgba(226, 244, 255, calc(var(--glass-rim-lo) + 0.08));
+  --glass-border-hi: rgba(255, 255, 255, var(--glass-rim-hi));
+  --glass-border-strong: rgba(0, 229, 255, 0.62);
+  --glass-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.46),
+    inset 0 1px 1px rgba(255, 255, 255, calc(var(--glass-shine) * 0.56)),
+    inset 1px 0 1px rgba(255, 255, 255, calc(var(--glass-shine) * 0.24)),
+    inset 0 -1px 2px rgba(0, 229, 255, calc(var(--glass-shine) * 0.20));
+  --glass-glow: 0 0 24px rgba(0, 229, 255, 0.18);
+  --glass-text-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
 
-  --text-primary: #f1f7ff;
-  --text-secondary: #b5cbe4;
-  --text-muted: #7893b3;
+  --text-primary: #f6fbff;
+  --text-secondary: #cce0f5;
+  --text-muted: #8faac9;
 
-  --surface-subtle: rgba(255, 255, 255, 0.04);
-  --surface-input: rgba(4, 12, 24, 0.68);
-  --divider: rgba(125, 211, 252, 0.14);
+  --surface-subtle: rgba(255, 255, 255, 0.055);
+  --surface-input: rgba(4, 12, 24, 0.62);
+  --divider: rgba(200, 232, 255, 0.18);
   --btn-primary-bg: linear-gradient(135deg, #00c6e8 0%, #0284c7 100%);
   --btn-primary-text: #03111c;
-  --backdrop-dim: rgba(2, 6, 14, 0.62);
+  --backdrop-dim: rgba(2, 6, 14, 0.56);
 }
 
-/* Light Theme (Daylight Sky + Sun/Halo) */
+/* Light Theme (Cool Slate-Sky Daylight so white glass bevels pop cleanly) */
 [data-theme='light'] {
   color-scheme: light;
-  --bg-canvas: #dff0ff;
-  --bg-gradient: linear-gradient(180deg, #7ec2f8 0%, #c6e4ff 48%, #eef6ff 100%);
-  --glass-bg: rgba(255, 255, 255, 0.62);
-  --glass-bg-strong: rgba(248, 252, 255, 0.88);
-  --glass-bg-hover: rgba(255, 255, 255, 0.82);
-  --glass-border: rgba(14, 116, 144, 0.24);
-  --glass-border-strong: rgba(2, 132, 199, 0.52);
-  --glass-shadow: 0 16px 40px rgba(15, 45, 82, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --bg-canvas: #b8d6f0;
+  --bg-gradient: linear-gradient(180deg, #6ab3ee 0%, #a5d0f2 52%, #d8e9f8 100%);
+  --glass-tint-rgb: 255, 255, 255;
+  --glass-tint-strong-rgb: 244, 249, 255;
+  --glass-alpha: calc(0.14 + var(--glass-frost) * 0.44);
+  --glass-alpha-strong: calc(0.62 + var(--glass-frost) * 0.30);
+  --glass-bg: rgba(var(--glass-tint-rgb), var(--glass-alpha));
+  --glass-bg-strong: rgba(var(--glass-tint-strong-rgb), var(--glass-alpha-strong));
+  --glass-bg-hover: rgba(var(--glass-tint-rgb), calc(var(--glass-alpha) + 0.16));
+  --glass-sheen-grad: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, calc(var(--glass-sheen-top) + 0.12)) 0%,
+    rgba(255, 255, 255, var(--glass-sheen-mid)) 48%,
+    rgba(191, 224, 255, calc(var(--glass-sheen-bot) + 0.04)) 100%
+  );
+  --glass-border: rgba(255, 255, 255, calc(var(--glass-rim-lo) + 0.34));
+  --glass-border-hi: rgba(255, 255, 255, calc(0.45 + var(--glass-shine) * 0.5));
+  --glass-border-strong: rgba(2, 132, 199, 0.58);
+  --glass-shadow:
+    0 14px 36px rgba(15, 45, 82, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, calc(0.35 + var(--glass-shine) * 0.60)),
+    inset 1px 0 1px rgba(255, 255, 255, calc(0.20 + var(--glass-shine) * 0.42)),
+    inset 0 -1px 2px rgba(2, 132, 199, calc(var(--glass-shine) * 0.14));
   --glass-glow: 0 0 22px rgba(2, 132, 199, 0.18);
+  --glass-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
 
-  --text-primary: #0f253d;
-  --text-secondary: #314e6c;
-  --text-muted: #5b7896;
+  --text-primary: #071a30;
+  --text-secondary: #1e3a5a;
+  --text-muted: #466586;
 
-  --surface-subtle: rgba(15, 37, 61, 0.045);
-  --surface-input: rgba(255, 255, 255, 0.82);
-  --divider: rgba(14, 116, 144, 0.16);
+  --surface-subtle: rgba(255, 255, 255, 0.24);
+  --surface-input: rgba(255, 255, 255, 0.78);
+  --divider: rgba(15, 45, 82, 0.14);
   --btn-primary-bg: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
   --btn-primary-text: #ffffff;
-  --backdrop-dim: rgba(14, 38, 66, 0.34);
+  --backdrop-dim: rgba(14, 38, 66, 0.28);
 
   --accent-cyan: #0284c7;
   --accent-ice: #0369a1;
+}
+
+/* 3rd Variable: --glass-tint presets */
+[data-theme='dark'][data-glass-tint='crystal'] {
+  --glass-tint-rgb: 255, 255, 255;
+  --glass-tint-strong-rgb: 14, 22, 36;
+  --glass-alpha: calc(0.04 + var(--glass-frost) * 0.26);
+}
+[data-theme='dark'][data-glass-tint='ice'] {
+  --glass-tint-rgb: 14, 74, 130;
+  --glass-tint-strong-rgb: 7, 28, 54;
+}
+[data-theme='dark'][data-glass-tint='smoke'] {
+  --glass-tint-rgb: 18, 22, 30;
+  --glass-tint-strong-rgb: 10, 12, 18;
+}
+[data-theme='dark'][data-glass-tint='navy'] {
+  --glass-tint-rgb: 12, 26, 72;
+  --glass-tint-strong-rgb: 6, 14, 40;
+}
+
+[data-theme='light'][data-glass-tint='crystal'] {
+  --glass-tint-rgb: 255, 255, 255;
+  --glass-tint-strong-rgb: 252, 254, 255;
+}
+[data-theme='light'][data-glass-tint='ice'] {
+  --glass-tint-rgb: 196, 230, 255;
+  --glass-tint-strong-rgb: 228, 244, 255;
+}
+[data-theme='light'][data-glass-tint='smoke'] {
+  --glass-tint-rgb: 195, 206, 220;
+  --glass-tint-strong-rgb: 228, 235, 242;
+}
+[data-theme='light'][data-glass-tint='navy'] {
+  --glass-tint-rgb: 170, 202, 240;
+  --glass-tint-strong-rgb: 214, 230, 248;
 }

@@ -13,8 +13,8 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=20261226b" />
-  <link rel="stylesheet" href="./styles/app.css?v=20261226b" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261226c" />
+  <link rel="stylesheet" href="./styles/app.css?v=20261226c" />
 
   <script type="importmap">
     {
@@ -876,6 +876,37 @@
             </div>
           </div>
 
+          <div class="setting-slider-grid">
+            <div class="setting-slider-item">
+              <div class="setting-slider-head">
+                <label for="setting-glass-frost">Độ mờ kính</label>
+                <span id="setting-glass-frost-val" class="setting-val-chip">24%</span>
+              </div>
+              <input id="setting-glass-frost" class="setting-range" type="range" min="0" max="100" step="2" value="24" />
+            </div>
+            <div class="setting-slider-item">
+              <div class="setting-slider-head">
+                <label for="setting-glass-shine">Độ bóng &amp; viền kính</label>
+                <span id="setting-glass-shine-val" class="setting-val-chip">80%</span>
+              </div>
+              <input id="setting-glass-shine" class="setting-range" type="range" min="0" max="100" step="2" value="80" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <h4>Tông màu kính</h4>
+              <p>Màu phim trong suốt</p>
+            </div>
+            <div id="setting-glass-tints" class="glass-tint-pills" role="group" aria-label="Tông màu kính">
+              <button type="button" class="glass-tint-pill" data-glass-tint-btn="auto">Tự động</button>
+              <button type="button" class="glass-tint-pill" data-glass-tint-btn="crystal">Pha lê</button>
+              <button type="button" class="glass-tint-pill" data-glass-tint-btn="ice">Xanh băng</button>
+              <button type="button" class="glass-tint-pill" data-glass-tint-btn="smoke">Khói</button>
+              <button type="button" class="glass-tint-pill" data-glass-tint-btn="navy">Xanh đêm</button>
+            </div>
+          </div>
+
           <div class="setting-row">
             <div class="setting-info">
               <h4>Tự xoay 3D</h4>
@@ -1008,6 +1039,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261226b"></script>
+  <script type="module" src="./js/main.js?v=20261226c"></script>
 </body>
 </html>

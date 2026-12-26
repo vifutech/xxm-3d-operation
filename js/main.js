@@ -13,7 +13,7 @@ import {
   localBridgeOpenPortal,
   localBridgeRefreshTelemetry,
   localBridgeSaveCredentials
-} from './api.js?v=20261226a';
+} from './api.js?v=20261226c';
 import {
   initAssistantBindings,
   initVoiceAssistant,
@@ -21,7 +21,7 @@ import {
   showElonGreeting,
   submitVoiceQuery,
   syncGeminiModelsUi
-} from './assistant.js?v=20261226b';
+} from './assistant.js?v=20261226c';
 import {
   PORTAL_LINKS,
   escapeHtml,
@@ -35,17 +35,18 @@ import {
   refreshIcons,
   sortTasksOrdered,
   sourceLabelVi
-} from './config.js?v=20261226a';
+} from './config.js?v=20261226c';
 import {
   initKanbanBindings,
   moveTaskWithSync,
   openTaskModal,
   renderKanbanBoard,
   renderKanbanFilters
-} from './kanban.js?v=20261226a';
-import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226a';
-import { VicemScene3D } from './scene3d.js?v=20261226b';
+} from './kanban.js?v=20261226c';
+import { initPlanMateBindings, openPlanMateDrawer } from './plan-mate.js?v=20261226c';
+import { VicemScene3D } from './scene3d.js?v=20261226c';
 import {
+  applyGlassSettings,
   clearSession,
   emit,
   getNodeById,
@@ -873,6 +874,10 @@ function syncSettingsUi() {
   const pi = document.getElementById('setting-pitch');
   const piVal = document.getElementById('setting-pitch-val');
   const pd = document.getElementById('setting-particles');
+  const gf = document.getElementById('setting-glass-frost');
+  const gfVal = document.getElementById('setting-glass-frost-val');
+  const gs = document.getElementById('setting-glass-shine');
+  const gsVal = document.getElementById('setting-glass-shine-val');
   const uInfo = document.getElementById('setting-user-info');
   const uHandle = document.getElementById('setting-user-handle');
 
@@ -882,6 +887,16 @@ function syncSettingsUi() {
   if (pi) pi.value = String(state.settings.cameraPitch);
   if (piVal) piVal.textContent = `${state.settings.cameraPitch}°`;
   if (pd) pd.value = state.settings.particleDensity || 'medium';
+  const frostPct = Math.round(Number(state.settings.glassFrost ?? 0.24) * 100);
+  const shinePct = Math.round(Number(state.settings.glassShine ?? 0.80) * 100);
+  const activeTint = state.settings.glassTint || 'auto';
+  if (gf) gf.value = String(frostPct);
+  if (gfVal) gfVal.textContent = `${frostPct}%`;
+  if (gs) gs.value = String(shinePct);
+  if (gsVal) gsVal.textContent = `${shinePct}%`;
+  document.querySelectorAll('[data-glass-tint-btn]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-glass-tint-btn') === activeTint);
+  });
   if (uInfo) {
     uInfo.textContent = state.user
       ? (state.user.displayName || state.user.username)
@@ -1431,6 +1446,24 @@ function bindGlobalUi() {
     document.getElementById('setting-pitch-val').textContent = `${val}°`;
     saveSettings({ cameraPitch: val });
   });
+  document.getElementById('setting-glass-frost')?.addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    const lbl = document.getElementById('setting-glass-frost-val');
+    if (lbl) lbl.textContent = `${pct}%`;
+    saveSettings({ glassFrost: pct / 100 });
+  });
+  document.getElementById('setting-glass-shine')?.addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    const lbl = document.getElementById('setting-glass-shine-val');
+    if (lbl) lbl.textContent = `${pct}%`;
+    saveSettings({ glassShine: pct / 100 });
+  });
+  document.querySelectorAll('[data-glass-tint-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tint = btn.getAttribute('data-glass-tint-btn') || 'auto';
+      saveSettings({ glassTint: tint });
+    });
+  });
   document.getElementById('setting-particles')?.addEventListener('change', (e) => {
     saveSettings({ particleDensity: e.target.value });
   });
@@ -1647,6 +1680,7 @@ function registerStoreListeners() {
 
 async function bootstrapApp() {
   document.documentElement.setAttribute('data-theme', state.theme);
+  applyGlassSettings();
   const uEl = document.getElementById('login-username');
   const pEl = document.getElementById('login-password');
   if (uEl) { uEl.value = ''; uEl.setAttribute('readonly', 'readonly'); }
